@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+psycopg[binary]
+argon2-cffi
+PyJWT
+email-validator
+langgraph
+langsmith
+mcp>=1.20,<2
+httpx
+pandas>=2.3
+pydantic-settings
+authlib
+itsdangerous

@@ -1,0 +1,88 @@
+x-python: &python
+  build: .
+  image: yugma-backend:local
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 100
+  mem_limit: 1g
+
+services:
+  db:
+    image: postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8
+    environment:
+      POSTGRES_DB: yugma
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing}
+    networks: [database]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "yugma"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+  init:
+    <<: *python
+    command: python -m data.scripts.load_data
+    networks: [database]
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      ADMIN_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db/yugma
+      ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?missing}
+      APP_PASSWORD: ${APP_PASSWORD:?missing}
+      SAMPLE_DATA: ${SAMPLE_DATA:-false}
+    volumes: ["./data/raw:/srv/data/raw:ro"]
+  mcp:
+    <<: *python
+    command: uvicorn mcp_server.server:app --host 0.0.0.0 --port 8001 --no-access-log
+    networks: [database, tools]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      DATABASE_URL: postgresql://yugma_readonly:${ANALYTICS_PASSWORD}@db/yugma
+      DATASET: ${DATASET:-clean}
+      MCP_SECRET: ${MCP_SECRET:?missing}
+      QUERY_TIMEOUT_MS: ${QUERY_TIMEOUT_MS:-8000}
+      MAX_ROWS: ${MAX_ROWS:-100}
+  api:
+    <<: *python
+    networks: [database, tools, frontend]
+    depends_on:
+      mcp: {condition: service_started}
+    environment:
+      APP_DATABASE_URL: postgresql://yugma_app:${APP_PASSWORD}@db/yugma
+      JWT_SECRET: ${JWT_SECRET:?missing}
+      MCP_SECRET: ${MCP_SECRET}
+      MCP_URL: http://mcp:8001/mcp
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+      FRONTIER_MODEL: ${FRONTIER_MODEL:-}
+      FRONTIER_KEY: ${FRONTIER_KEY:-}
+      INPUT_USD_PER_MILLION: ${INPUT_USD_PER_MILLION:-0}
+      OUTPUT_USD_PER_MILLION: ${OUTPUT_USD_PER_MILLION:-0}
+      MAX_REPAIRS: ${MAX_REPAIRS:-2}
+      NUMERIC_TOLERANCE: ${NUMERIC_TOLERANCE:-0.005}
+      TRACE_API_KEY: ${TRACE_API_KEY:-}
+      TRACE_PROJECT: ${TRACE_PROJECT:-yugma}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+  web:
+    build: web
+    depends_on: [api]
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [frontend]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      API_ORIGIN: http://api:8000
+volumes:
+  pgdata:
+networks:
+  database: {internal: true}
+  tools: {internal: true}
+  frontend: {}

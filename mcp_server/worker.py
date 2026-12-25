@@ -1,0 +1,108 @@
+"""One request per isolated Linux worker. Read only projected values over stdin."""
+
+import ctypes as ct
+import errno
+import json
+import sys
+
+import pandas as pd
+
+from app.analytics import GROUPS, MEASURES, Plan
+from app.catalog import MONEY
+
+
+def confine():
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_CPU, (6, 6))
+    resource.setrlimit(resource.RLIMIT_AS, (768 * 1024**2,) * 2)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    lib = ct.CDLL("libseccomp.so.2")
+    lib.seccomp_init.restype = ct.c_void_p
+    ctx = ct.c_void_p(lib.seccomp_init(0x00050000 | errno.EPERM))
+    if not ctx:
+        raise RuntimeError("Cannot create isolation policy")
+    # Fail closed. No open, socket, process creation, or execution.
+    for name in [
+        "read",
+        "write",
+        "close",
+        "fstat",
+        "lseek",
+        "brk",
+        "mmap",
+        "munmap",
+        "madvise",
+        "mprotect",
+        "mremap",
+        "futex",
+        "rt_sigreturn",
+        "rt_sigaction",
+        "rt_sigprocmask",
+        "sigaltstack",
+        "getpid",
+        "gettid",
+        "sched_yield",
+        "clock_gettime",
+        "getrandom",
+        "exit",
+        "exit_group",
+    ]:
+        nr = lib.seccomp_syscall_resolve_name(name.encode())
+        if nr < 0 or lib.seccomp_rule_add(ctx, 0x7FFF0000, nr, 0) != 0:
+            raise RuntimeError("Cannot configure isolation policy")
+    if lib.seccomp_load(ctx) != 0:
+        raise RuntimeError("Cannot isolate worker")
+
+
+def calculate(plan, frames):
+    source, value, op, _ = MEASURES[plan.measure]
+    df = frames[source].copy()
+    for _, other, key in plan.sources()[1]:
+        df = df.merge(frames[other], on=key, how="inner")
+    if plan.period:
+        df = df[df.date.str.startswith(plan.period, na=False)]
+    if plan.status:
+        df = df[df.order_status == plan.status]
+    if plan.measure == "rating":
+        df.review_score = pd.to_numeric(df.review_score)
+    if plan.measure == "late":
+        df = df.dropna(subset=["order_delivered_customer_date", "order_estimated_delivery_date"])
+        df["late"] = (df.order_delivered_customer_date > df.order_estimated_delivery_date) * 100
+        value = "late"
+    target = df
+    if plan.group:
+        label = df[GROUPS[plan.group][1]]
+        if plan.group in ("year", "month"):
+            label = label.str[: 4 if plan.group == "year" else 7]
+        df["label"] = label
+        target = df.groupby("label", sort=True)
+    series = target[value]
+    result = series.sum(min_count=1) if op == "sum" else getattr(series, op)()
+    if plan.group:
+        result = result.sort_values(ascending=False, kind="stable").head(plan.top)
+        return [{"label": str(k), "value": None if pd.isna(v) else float(v)} for k, v in result.items()]
+    return [{"value": None if pd.isna(result) else float(result)}]
+
+
+def main():
+    confine()
+    args = json.load(sys.stdin)
+    frames = {}
+    for name, table in args["tables"].items():
+        df = pd.DataFrame(table["rows"], columns=table["columns"])
+        for col in MONEY.intersection(df.columns):
+            df[col] = pd.to_numeric(df[col])
+        if "purchased_at" in df:
+            # Olist's alternate DD/MM/YYYY timestamps, normalized without guessing locale.
+            raw = df.pop("purchased_at")
+            df["date"] = raw.where(
+                raw.str[2] != "/", raw.str[6:10] + "-" + raw.str[3:5] + "-" + raw.str[:2] + raw.str[10:]
+            )
+        frames[name] = df
+    print(json.dumps(calculate(Plan(**args["plan"]), frames), allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()
