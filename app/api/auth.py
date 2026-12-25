@@ -19,7 +19,17 @@ from fastapi.responses import RedirectResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 
-router = APIRouter()
+router = APIRouter(
+    responses={
+        400: {"description": "Invalid account request"},
+        401: {"description": "Login required"},
+        403: {"description": "Unverified account"},
+        404: {"description": "Provider unavailable"},
+        409: {"description": "Account conflict"},
+        429: {"description": "Rate limit exceeded"},
+        503: {"description": "Service not configured"},
+    }
+)
 ORIGIN = os.getenv("PUBLIC_ORIGIN", "http://localhost:3000").rstrip("/")
 SECURE = ORIGIN.startswith("https://")
 if not SECURE and ORIGIN not in {"http://localhost:3000", "http://127.0.0.1:3000"}:
@@ -265,9 +275,10 @@ def send_reset(email, token):
     message.set_content(
         f"Use this link within 15 minutes to choose a new password.\n{ORIGIN}/reset#{token}"
     )
-    with smtplib.SMTP_SSL(
-        os.environ["SMTP_HOST"], 465, context=ssl.create_default_context(), timeout=10
-    ) as smtp:
+    context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    with smtplib.SMTP_SSL(os.environ["SMTP_HOST"], 465, context=context, timeout=10) as smtp:
         smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
         smtp.send_message(message)
 

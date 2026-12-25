@@ -3,7 +3,7 @@ WORKDIR /web
 ENV NEXT_TELEMETRY_DISABLED=1
 FROM base AS build
 COPY package*.json ./
-RUN npm ci --no-audit
+RUN npm ci --ignore-scripts --no-audit
 COPY . .
 RUN npm run build
 FROM base

@@ -34,7 +34,7 @@ def setup_roles(db):
             WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true),'')::uuid)""")
 
 
-def sample(table, columns):
+def sample(columns):
     # Tiny, entirely synthetic CI fixture using the public column contract.
     values = {
         "order_status": "delivered",
@@ -52,6 +52,7 @@ def sample(table, columns):
         "order_estimated_delivery_date": "2018-01-23 00:00:00",
     }
     for key in ["01", "02", "a1"]:
+        values["order_purchase_timestamp"] = ("2017" if key == "a1" else "2018") + "-01-15 17:50:00"
         yield [values.get(c, key if c.endswith("_id") else None) for c in columns]
 
 
@@ -66,7 +67,7 @@ def load_table(db, table, names):
     )
     if SAMPLE:
         with db.cursor().copy(f"COPY clean.{table} FROM STDIN") as stream:
-            for row in sample(table, columns):
+            for row in sample(columns):
                 stream.write_row(row)
     else:
         path = RAW / filename

@@ -26,8 +26,8 @@ jobs:
           package-manager-cache: false
       - name: Install locked dependencies
         run: |
-          python -m pip install --require-hashes -r requirements-dev.txt
-          npm ci --prefix web --no-audit
+          python -m pip install --only-binary :all: --require-hashes -r requirements-dev.txt
+          npm ci --ignore-scripts --prefix web --no-audit
       - name: Lint
         run: |
           ruff check app data mcp_server scripts tests

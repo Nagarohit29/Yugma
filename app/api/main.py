@@ -74,7 +74,7 @@ def history(user=Depends(current)):
     }
 
 
-@app.get("/api/history/{entry}")
+@app.get("/api/history/{entry}", responses={404: {"description": "History entry not found"}})
 def read_entry(entry: UUID, user=Depends(current)):
     with database(user["id"]) as db:
         row = db.execute(
@@ -85,7 +85,7 @@ def read_entry(entry: UUID, user=Depends(current)):
         return row
 
 
-@app.post("/api/history/{entry}/flag")
+@app.post("/api/history/{entry}/flag", responses={404: {"description": "History entry not found"}})
 def flag(entry: UUID, user=Depends(current)):
     with database(user["id"]) as db:
         row = db.execute(
@@ -107,7 +107,13 @@ def remember(db, user, plan):
     )
 
 
-@app.post("/api/query")
+@app.post(
+    "/api/query",
+    responses={
+        503: {"description": "Analytics service unavailable"},
+        429: {"description": "Rate limit exceeded"},
+    },
+)
 async def query(body: Question, user=Depends(current)):
     start = time.monotonic()
     consume("query" + str(user["id"]), 10, 6)
@@ -130,7 +136,7 @@ async def query(body: Question, user=Depends(current)):
                     call,
                     [e["example"] for e in examples],
                 )
-    except (ExceptionGroup, RuntimeError, TimeoutError, ValueError, OSError) as exc:
+    except (ExceptionGroup, RuntimeError, ValueError, OSError) as exc:
         print('{"event":"analytics_unavailable","kind":"' + type(exc).__name__ + '"}')
         raise HTTPException(
             503, "The analytics service could not verify this request. Please retry."

@@ -68,7 +68,7 @@ def main():
         refs = get(api + "project_branches/list?project=" + PROJECT)["branches"]
         record = next((r for r in refs if r["name"] == "main"), {})
     revision = record.get("commit", {}).get("sha") or record.get("analysisRevision")
-    if revision and revision != sha:
+    if revision != sha:
         raise SystemExit("Sonar analysis is stale")
     params["metricKeys"] = (
         "new_reliability_rating,new_maintainability_rating,new_security_rating,new_duplicated_lines_density"
