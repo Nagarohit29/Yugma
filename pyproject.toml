@@ -8,7 +8,7 @@ relative_files = true
 source = ["."]
 
 [tool.coverage.report]
-include = ["app/*", "mcp_server/*", "data/scripts/*"]
+include = ["app/*", "mcp_server/*", "data/scripts/*", "scripts/*.py"]
 
 [tool.ruff]
 target-version = "py313"

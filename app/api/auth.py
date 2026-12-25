@@ -19,17 +19,13 @@ from fastapi.responses import RedirectResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 
-router = APIRouter(
-    responses={
-        400: {"description": "Invalid account request"},
-        401: {"description": "Login required"},
-        403: {"description": "Unverified account"},
-        404: {"description": "Provider unavailable"},
-        409: {"description": "Account conflict"},
-        429: {"description": "Rate limit exceeded"},
-        503: {"description": "Service not configured"},
-    }
-)
+router = APIRouter(responses={429: {"description": "Rate limit exceeded"}})
+
+
+class RateLimitExceeded(Exception):
+    """Shared token bucket is empty."""
+
+
 ORIGIN = os.getenv("PUBLIC_ORIGIN", "http://localhost:3000").rstrip("/")
 SECURE = ORIGIN.startswith("https://")
 if not SECURE and ORIGIN not in {"http://localhost:3000", "http://127.0.0.1:3000"}:
@@ -119,9 +115,7 @@ def consume(key, capacity, per_minute):
             else min(capacity, row["tokens"] + float(row["elapsed"]) * per_minute / 60)
         )
         if balance < 1:
-            raise HTTPException(
-                429, "Please wait a moment before trying again.", headers={"Retry-After": "30"}
-            )
+            raise RateLimitExceeded
         db.execute(
             """INSERT INTO buckets VALUES (%s,%s,clock_timestamp())
             ON CONFLICT(key) DO UPDATE SET tokens=excluded.tokens,updated_at=excluded.updated_at""",
@@ -192,7 +186,7 @@ def options():
     return {"google": GOOGLE, "mail": MAIL, "frontier": bool(os.getenv("FRONTIER_MODEL"))}
 
 
-@router.post("/signup")
+@router.post("/signup", responses={409: {"description": "Account conflict"}})
 def signup(body: Signup, response: Response):
     consume("registrations", 20, 4)
     email = body.email.lower()
@@ -213,7 +207,7 @@ def signup(body: Signup, response: Response):
     return issue(user, response)
 
 
-@router.post("/login")
+@router.post("/login", responses={401: {"description": "Invalid credentials"}})
 def login(body: Login, response: Response):
     email = body.email.lower()
     consume("logins", 50, 30)
@@ -250,7 +244,10 @@ def update(body: Settings, user=Depends(current)):
         )
 
 
-@router.post("/password")
+@router.post(
+    "/password",
+    responses={400: {"description": "Invalid current password"}, 409: {"description": "Stale account"}},
+)
 def password(body: Change, response: Response, user=Depends(current)):
     consume("password" + str(user["id"]), 5, 1)
     if not password_ok(user, body.current):
@@ -283,7 +280,7 @@ def send_reset(email, token):
         smtp.send_message(message)
 
 
-@router.post("/forgot")
+@router.post("/forgot", responses={503: {"description": "Mail unavailable"}})
 def forgot(body: Email, tasks: BackgroundTasks):
     if not MAIL:
         raise HTTPException(503, "Email recovery needs SMTP configuration.")
@@ -301,7 +298,7 @@ def forgot(body: Email, tasks: BackgroundTasks):
     return {"ok": True}
 
 
-@router.post("/reset")
+@router.post("/reset", responses={400: {"description": "Invalid reset link"}})
 def reset(body: Reset):
     consume("resets", 15, 3)
     with database() as db:
@@ -314,14 +311,21 @@ def reset(body: Reset):
     return {"ok": True}
 
 
-@router.get("/google")
+@router.get("/google", responses={503: {"description": "Google not configured"}})
 async def google(request: Request):
     if not GOOGLE:
         raise HTTPException(503, "Google login is not configured.")
     return await oauth.google.authorize_redirect(request, ORIGIN + "/api/google/callback")
 
 
-@router.get("/google/callback")
+@router.get(
+    "/google/callback",
+    responses={
+        403: {"description": "Unverified email"},
+        404: {"description": "Login not enabled"},
+        409: {"description": "Account conflict"},
+    },
+)
 async def callback(request: Request):
     if not GOOGLE:
         raise HTTPException(404)

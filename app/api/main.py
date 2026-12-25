@@ -14,7 +14,7 @@ from app.agents.bank import HOLDOUT, difficulty, fingerprint
 from app.agents.client import tools, trace
 from app.agents.graph import run
 from app.agents.understanding import STARTERS
-from app.api.auth import ORIGIN, SECRET, SECURE, consume, current, database, router
+from app.api.auth import ORIGIN, SECRET, SECURE, RateLimitExceeded, consume, current, database, router
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
@@ -37,6 +37,13 @@ async def guard(request: Request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.exception_handler(RateLimitExceeded)
+async def throttled(request, exc):
+    return JSONResponse(
+        {"detail": "Please wait a moment before trying again."}, 429, headers={"Retry-After": "30"}
+    )
 
 
 @app.exception_handler(RequestValidationError)

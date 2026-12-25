@@ -64,11 +64,10 @@ def local_plan(text):
         if not text.startswith(alias):
             continue
         suffix = text[len(alias) :]
-        tokens = suffix.split(" for ", 1)
-        status = tokens[1].removesuffix(" orders") if len(tokens) > 1 else ""
-        group_year = tokens[0].split(" in ", 1)
-        group = group_year[0].removeprefix(" by ")
-        year = group_year[1] if len(group_year) > 1 else ""
+        dimension, _, status_filter = suffix.partition(" for ")
+        status = status_filter.removesuffix(" orders")
+        group_text, _, year = dimension.partition(" in ")
+        group = group_text.removeprefix(" by ")
         plan = Plan(measure, group, year, status)
         if plan in plans() and suffix == plan_suffix(plan):
             return plan
