@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { api, languages, type User } from "../client";
-export function Avatar({ user }: { user: User }) {
+export function Avatar({ user }: Readonly<{ user: User }>) {
   return (
     <span className="avatar">
       {(user.first_name[0] + (user.last_name[0] || "")).toUpperCase()}
@@ -11,10 +11,10 @@ export function Avatar({ user }: { user: User }) {
 export default function Settings({
   user,
   save,
-}: {
+}: Readonly<{
   user: User;
   save: (change: Partial<User>) => Promise<void>;
-}) {
+}>) {
   const [edit, setEdit] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,7 +60,7 @@ export default function Settings({
       {edit === "profile" ? (
         <>
           <label>
-            First name
+            <span>First name</span>
             <input
               required
               name="first_name"
@@ -69,7 +69,7 @@ export default function Settings({
             />
           </label>
           <label>
-            Last name
+            <span>Last name</span>
             <input
               required
               name="last_name"
@@ -81,7 +81,7 @@ export default function Settings({
       ) : (
         <>
           <label>
-            Current password
+            <span>Current password</span>
             <input
               required
               type="password"
@@ -90,7 +90,7 @@ export default function Settings({
             />
           </label>
           <label>
-            New password
+            <span>New password</span>
             <input
               required
               type="password"
@@ -121,7 +121,7 @@ export default function Settings({
       <div>
         <div className="spread">
           <h1>Settings</h1>
-          <span role="status">{message}</span>
+          <output>{message}</output>
         </div>
         <section>
           <h3>Profile</h3>
@@ -175,7 +175,7 @@ export default function Settings({
           </label>
           <div className="spread">
             <span>
-              Show generated code by default
+              <span>Show generated code by default</span>
               <small>Display SQL / Pandas tabs on every answer</small>
             </span>
             <button
@@ -193,7 +193,7 @@ export default function Settings({
         <section>
           <h3>Security</h3>
           <div className="spread">
-            Password
+            <span>Password</span>
             <button className="btn outline" onClick={() => setEdit("password")}>
               Change password
             </button>

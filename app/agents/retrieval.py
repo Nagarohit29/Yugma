@@ -91,22 +91,27 @@ def connect(columns, edges):
     links = []
     seen = {targets[0]}
     for target in targets[1:]:
-        queue = deque((name, []) for name in sorted(seen))
-        visited = set()
-        while queue:
-            name, path = queue.popleft()
-            if name in visited:
-                continue
-            visited.add(name)
-            if name == target:
-                links.extend(path)
-                seen.update(c.split(".")[0] for edge in path for c in edge)
-                break
-            for edge in edges:
-                a, b = [col.split(".")[0] for col in edge]
-                if name in (a, b):
-                    queue.append((a if name == b else b, [*path, edge]))
+        path = shortest_path(seen, target, edges)
+        links.extend(path)
+        seen.update(c.split(".")[0] for edge in path for c in edge)
     return links
+
+
+def shortest_path(seen, target, edges):
+    queue = deque((name, []) for name in sorted(seen))
+    visited = set()
+    while queue:
+        name, path = queue.popleft()
+        if name in visited:
+            continue
+        visited.add(name)
+        if name == target:
+            return path
+        for edge in edges:
+            a, b = [col.split(".")[0] for col in edge]
+            if name in (a, b):
+                queue.append((a if name == b else b, [*path, edge]))
+    return []
 
 
 @lru_cache(maxsize=2)

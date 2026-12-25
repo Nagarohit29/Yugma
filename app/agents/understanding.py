@@ -22,6 +22,16 @@ ALIASES = {
     "late": ["late deliveries", "late delivery percentage", "late delivery %"],
     "payments": ["payments", "payments in brl", "total payments"],
 }
+LOOKUP = {alias: measure for measure, aliases in ALIASES.items() for alias in aliases}
+
+
+def plan_suffix(plan):
+    group = f" by {plan.group}" if plan.group else ""
+    period = f" in {plan.period}" if plan.period else ""
+    status = f" for {plan.status} orders" if plan.status else ""
+    return group + period + status
+
+
 STARTERS = [
     "How many orders?",
     "Revenue by state in 2018",
@@ -50,18 +60,18 @@ def local_plan(text):
         n, dim, year = popular.groups()
         group = "category" if dim == "categories" else dim.rstrip("s")
         return Plan("revenue" if group == "state" else "units", group, year or "", top=int(n or 5))
-    for measure, aliases in ALIASES.items():
-        for alias in aliases:
-            if text == alias or text.startswith(alias + " "):
-                suffix = text[len(alias) :]
-                match = re.fullmatch(
-                    r"(?: by ([a-z ]+?))?(?: in (201[678]))?(?: for ([a-z]+) orders)?", suffix
-                )
-                if match:
-                    group, period, status = match.groups()
-                    plan = Plan(measure, group or "", period or "", status or "")
-                    if plan in plans():
-                        return plan
+    for alias, measure in LOOKUP.items():
+        if not text.startswith(alias):
+            continue
+        suffix = text[len(alias) :]
+        tokens = suffix.split(" for ", 1)
+        status = tokens[1].removesuffix(" orders") if len(tokens) > 1 else ""
+        group_year = tokens[0].split(" in ", 1)
+        group = group_year[0].removeprefix(" by ")
+        year = group_year[1] if len(group_year) > 1 else ""
+        plan = Plan(measure, group, year, status)
+        if plan in plans() and suffix == plan_suffix(plan):
+            return plan
     raise Clarify(
         "Try a supported measure such as revenue, orders, units sold or average rating, optionally by state, month or year."
     )
@@ -82,7 +92,7 @@ def split_query(text):
         metric, a, b = match.groups()
         return [f"{metric} in {a}", f"{metric} in {b}"], "difference"
     parts = [p.strip() for p in re.split(r" and |;", " ".join(text.split()), flags=re.IGNORECASE)]
-    if len(parts) > 3 or not all(parts):
+    if len(parts) > 3 or not all(parts) or len(set(parts)) != len(parts):
         raise Clarify("Ask up to three separate questions at a time.")
     return parts, "list"
 

@@ -74,7 +74,8 @@ def test_retrieval():
     assert {"orders.customer_id", "customers.customer_state", "order_items.price"} <= result[
         "columns"
     ].keys()
-    assert result["joins"] and result["avoid"]
+    assert result["joins"]
+    assert result["avoid"]
     assert all(ex["polarity"] == "positive" for ex in result["examples"])
     assert engine.search("orders delivered")["sparse_weight"] > engine.search("orders")["sparse_weight"]
     assert len(result["examples"]) <= 4
@@ -136,17 +137,21 @@ def test_exhaustion(monkeypatch):
     monkeypatch.setenv("MAX_REPAIRS", "2")
     call = Fixture(True)
     result, sample = asyncio.run(run("Orders", "Match", None, call))
-    assert result["status"] == "Unresolved" and sample is None
-    assert result["attempts"] == 3 and call.counts["run_sql_query"] == 3
+    assert result["status"] == "Unresolved"
+    assert sample is None
+    assert result["attempts"] == 3
+    assert call.counts["run_sql_query"] == 3
     part = result["parts"][0]
     assert part["sql"] != part["python"]
 
 
 def test_parts_and_context():
     result, _ = asyncio.run(run("Revenue in 2018 vs 2017", "Match", None, Fixture()))
-    assert len(result["parts"]) == 2 and result["difference"]["sql"] == [{"value": 0}]
+    assert len(result["parts"]) == 2
+    assert result["difference"]["sql"] == [{"value": 0}]
     follow, _ = asyncio.run(run("What about 2017?", "Hindi", "Revenue in 2018", Fixture()))
-    assert follow["resolved"] == "Revenue in 2017" and follow["language"] == "Hindi"
+    assert follow["resolved"] == "Revenue in 2017"
+    assert follow["language"] == "Hindi"
     result, _ = asyncio.run(run("top product yesterday", "Match", None, Fixture()))
     assert result["status"] == "Clarification"
 
@@ -171,4 +176,5 @@ def test_relevance_stage_and_independence():
             return {"measure": "orders"}
 
     result, _ = asyncio.run(run("Orders", "Match", None, Fixture(), frontier=Stub()))
-    assert result["usage"] == ["relevance"] and result["status"] == "Verified"
+    assert result["usage"] == ["relevance"]
+    assert result["status"] == "Verified"

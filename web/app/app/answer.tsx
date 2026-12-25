@@ -15,7 +15,7 @@ function value(v: number | null, measure: string) {
     (measure === "late" ? "%" : "")
   );
 }
-function Results({ rows, part }: { rows: Row[]; part: Part }) {
+function Results({ rows, part }: Readonly<{ rows: Row[]; part: Part }>) {
   if (!rows.length) return <span>No rows</span>;
   if (!rows[0].label)
     return (
@@ -42,7 +42,7 @@ function Results({ rows, part }: { rows: Row[]; part: Part }) {
     </figure>
   );
 }
-function Code({ part, show }: { part: Part; show: boolean }) {
+function Code({ part, show }: Readonly<{ part: Part; show: boolean }>) {
   const [sql, setSql] = useState(true);
   const [open, setOpen] = useState(show);
   if (!open)
@@ -74,11 +74,11 @@ export default function Answer({
   entry,
   show,
   reload,
-}: {
+}: Readonly<{
   entry: Entry;
   show: boolean;
   reload: () => void;
-}) {
+}>) {
   const [flag, setFlag] = useState(entry.flagged);
   const [note, setNote] = useState("");
   const { result: r } = entry;
@@ -123,8 +123,8 @@ export default function Answer({
         </div>
       )}
       <p>{r.explanation}</p>
-      {r.parts.map((part, i) => (
-        <section key={i}>
+      {r.parts.map((part) => (
+        <section key={part.question}>
           {r.parts.length > 1 && <b>{part.question}</b>}
           {part.matched ? (
             <Results rows={part.sql} part={part} />
@@ -154,7 +154,7 @@ export default function Answer({
           {flag ? "Remove flag" : "Flag this answer"}
         </button>
         <button onClick={copy}>Copy</button>
-        <span role="status">{note}</span>
+        <output>{note}</output>
       </footer>
     </article>
   );

@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -100,14 +102,25 @@ def verify(state, tolerance):
     }
 
 
-async def run(question, language, previous, call, auto=(), frontier=None, retrieve=True):
-    frontier = frontier or Frontier()
-    retries = int(os.getenv("MAX_REPAIRS", "2"))
-    tolerance = float(os.getenv("NUMERIC_TOLERANCE", "0.005"))
-    if not 0 <= retries <= 3 or not 0 <= tolerance < 1:
-        raise ValueError("Invalid verification settings")
+@dataclass
+class Workflow:
+    question: str
+    language: str
+    previous: str | None
+    call: Callable
+    auto: tuple | list
+    frontier: Frontier
+    retrieve: bool
+    retries: int
+    tolerance: float
 
-    async def prepare(s):
+    async def prepare(self, s):
+        question, language, previous, frontier = (
+            self.question,
+            self.language,
+            self.previous,
+            self.frontier,
+        )
         text, detected = await understand(question, previous, frontier)
         parts, combination = split_query(text)
         print(json.dumps({"event": "restatement", "resolved": redact(text), "followup": bool(previous)}))
@@ -118,7 +131,8 @@ async def run(question, language, previous, call, auto=(), frontier=None, retrie
             "language": detected if language == "Match" else language,
         }
 
-    async def search(s):
+    async def search(self, s):
+        call, auto, frontier, retrieve = self.call, self.auto, self.frontier, self.retrieve
         schema = await call("get_schema")
         engine = index(json.dumps(schema, sort_keys=True))
         contexts = []
@@ -136,7 +150,8 @@ async def run(question, language, previous, call, auto=(), frontier=None, retrie
             contexts.append(ctx)
         return {"contexts": contexts}
 
-    async def path(s, name):
+    async def path(self, s, name):
+        call, frontier = self.call, self.frontier
         out = []
         for i, part in enumerate(s["parts"]):
             retry = s[name][i]["code"] if s["attempt"] else None
@@ -147,21 +162,24 @@ async def run(question, language, previous, call, auto=(), frontier=None, retrie
                 if name == "sql"
                 else await call("run_python_query", code=code)
             )
-            out.append({"part": part, "plan": plan, "code": code, "rows": data["rows"]})
+            out.append(
+                {"part": part, "plan": plan, "code": data.get("executed", code), "rows": data["rows"]}
+            )
         return {name: out}
 
-    async def sql(s):
-        return await path(s, "sql")
+    async def sql(self, s):
+        return await self.path(s, "sql")
 
-    async def pandas(s):
-        return await path(s, "python")
+    async def pandas(self, s):
+        return await self.path(s, "python")
 
-    def route(s):
+    def route(self, s):
         if s["result"]["status"] == "Verified":
             return "explain"
-        return "repair" if s["attempt"] < retries else END
+        return "repair" if s["attempt"] < self.retries else END
 
-    async def explain(s):
+    async def explain(self, s):
+        frontier, question = self.frontier, self.question
         result = s["result"]
         selected = [a["plan"] for a in s["sql"]]
         caption = local_explanation(selected, s["language"])
@@ -180,28 +198,42 @@ async def run(question, language, previous, call, auto=(), frontier=None, retrie
                 caption = text
         return {"result": {**result, "explanation": caption}}
 
-    g = StateGraph(State)
-    for name, node in [
-        ("understand", prepare),
-        ("retrieve", search),
-        ("sql", sql),
-        ("python", pandas),
-        ("verify", lambda s: {"result": verify(s, tolerance)}),
-        ("repair", lambda s: {"attempt": s["attempt"] + 1}),
-        ("explain", explain),
-    ]:
-        g.add_node(name, node)
-    g.add_edge(START, "understand")
-    g.add_edge("understand", "retrieve")
-    for source in ("retrieve", "repair"):
-        g.add_edge(source, "sql")
-        g.add_edge(source, "python")
-    g.add_edge(["sql", "python"], "verify")
-    g.add_conditional_edges("verify", route)
-    g.add_edge("explain", END)
+    def graph(self):
+        g = StateGraph(State)
+        for name, node in [
+            ("understand", self.prepare),
+            ("retrieve", self.search),
+            ("sql", self.sql),
+            ("python", self.pandas),
+            ("verify", lambda s: {"result": verify(s, self.tolerance)}),
+            ("repair", lambda s: {"attempt": s["attempt"] + 1}),
+            ("explain", self.explain),
+        ]:
+            g.add_node(name, node)
+        g.add_edge(START, "understand")
+        g.add_edge("understand", "retrieve")
+        for source in ("retrieve", "repair"):
+            g.add_edge(source, "sql")
+            g.add_edge(source, "python")
+        g.add_edge(["sql", "python"], "verify")
+        g.add_conditional_edges("verify", self.route)
+        g.add_edge("explain", END)
+
+        return g.compile()
+
+
+async def run(question, language, previous, call, auto=(), frontier=None, retrieve=True):
+    frontier = frontier or Frontier()
+    retries = int(os.getenv("MAX_REPAIRS", "2"))
+    tolerance = float(os.getenv("NUMERIC_TOLERANCE", "0.005"))
+    if not 0 <= retries <= 3 or not 0 <= tolerance < 1:
+        raise ValueError("Invalid verification settings")
+    workflow = Workflow(question, language, previous, call, auto, frontier, retrieve, retries, tolerance)
     try:
         state = await asyncio.wait_for(
-            g.compile().ainvoke({"question": question, "attempt": 0}, config={"recursion_limit": 24}),
+            workflow.graph().ainvoke(
+                {"question": question, "attempt": 0}, config={"recursion_limit": 24}
+            ),
             timeout=100,
         )
     except Clarify as exc:

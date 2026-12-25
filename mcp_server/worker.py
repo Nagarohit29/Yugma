@@ -71,6 +71,10 @@ def calculate(plan, frames):
         df = df.dropna(subset=["order_delivered_customer_date", "order_estimated_delivery_date"])
         df["late"] = (df.order_delivered_customer_date > df.order_estimated_delivery_date) * 100
         value = "late"
+    return aggregate(df, plan, value, op)
+
+
+def aggregate(df, plan, value, op):
     target = df
     if plan.group:
         label = df[GROUPS[plan.group][1]]

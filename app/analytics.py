@@ -74,6 +74,10 @@ class Plan:
             columns.setdefault("orders", set()).add("order_status")
         if "customers" in columns and len(columns) > 1:
             columns.setdefault("orders", set())
+        return columns, self.join_path(source, columns)
+
+    @staticmethod
+    def join_path(source, columns):
         joins = []
         seen = {source}
         while seen != set(columns):
@@ -87,7 +91,7 @@ class Plan:
                     break
             else:
                 raise ValueError("Unsupported join")
-        return columns, joins
+        return joins
 
     def sql(self):
         source, value, op, _ = MEASURES[self.measure]
@@ -196,10 +200,10 @@ def plans():
     for metric in MEASURES:
         for group in dimensions(metric):
             for n in [1, 5, 10] if group else [10]:
-                for year in ["", "2016", "2017", "2018"]:
-                    out.append(Plan(metric, group, year, top=n))
-                for status in SAMPLES["order_status"]:
-                    out.append(Plan(metric, group, status=status, top=n))
+                out.extend(Plan(metric, group, year, top=n) for year in ["", "2016", "2017", "2018"])
+                out.extend(
+                    Plan(metric, group, status=status, top=n) for status in SAMPLES["order_status"]
+                )
     return tuple(out)
 
 

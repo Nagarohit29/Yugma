@@ -89,7 +89,8 @@ def run_sql_query(query: str, user_id: UUID) -> dict[str, object]:
         cur.execute(f"SELECT * FROM ({statement}) AS result LIMIT {MAX_ROWS + 1}")
         rows = capped(cur.fetchall(), MAX_ROWS)
     return {
-        "rows": [{**r, "value": float(r["value"]) if r["value"] is not None else None} for r in rows]
+        "executed": statement,
+        "rows": [{**r, "value": float(r["value"]) if r["value"] is not None else None} for r in rows],
     }
 
 

@@ -17,10 +17,10 @@ import Settings, { Avatar } from "./settings";
 function Dashboard({
   data,
   open,
-}: {
+}: Readonly<{
   data: Overview;
   open: (id: string) => void;
-}) {
+}>) {
   const s = data.stats;
   const cards = [
     [
@@ -134,7 +134,7 @@ export default function Workspace() {
     return (
       <main className="auth">
         <Brand />
-        <p role="status">{error || "Opening your workspace…"}</p>
+        <output>{error || "Opening your workspace…"}</output>
       </main>
     );
   const night =
@@ -274,11 +274,9 @@ export default function Workspace() {
           </button>
         </div>
       </aside>
-      {page === "Settings" ? (
-        <Settings user={user} save={change} />
-      ) : page === "Dashboard" ? (
-        <Dashboard data={data} open={open} />
-      ) : (
+      {page === "Settings" && <Settings user={user} save={change} />}
+      {page === "Dashboard" && <Dashboard data={data} open={open} />}
+      {page === "Chat" && (
         <main className="chat">
           <header className="spread">
             <b>Olist e-commerce dataset</b>
@@ -330,7 +328,7 @@ export default function Workspace() {
               {pending && (
                 <div className="turn">
                   <div className="bubble">{pending}</div>
-                  <span role="status">Checking SQL and Pandas…</span>
+                  <output>Checking SQL and Pandas…</output>
                 </div>
               )}
               {error && <span role="alert">{error}</span>}
@@ -351,7 +349,9 @@ export default function Workspace() {
                 accept=".txt"
                 ref={upload}
                 onChange={(e) => {
-                  attach(e.target.files?.[0]).catch(()=>setError("Cannot read this file."));
+                  attach(e.target.files?.[0]).catch(() =>
+                    setError("Cannot read this file."),
+                  );
                   e.target.value = "";
                 }}
               />

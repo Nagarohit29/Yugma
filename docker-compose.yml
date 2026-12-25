@@ -38,6 +38,11 @@ services:
     <<: *python
     command: uvicorn mcp_server.server:app --host 0.0.0.0 --port 8001 --no-access-log
     networks: [database, tools]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8001),2).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
     depends_on:
       init: {condition: service_completed_successfully}
     environment:
@@ -50,7 +55,7 @@ services:
     <<: *python
     networks: [database, tools, frontend]
     depends_on:
-      mcp: {condition: service_started}
+      mcp: {condition: service_healthy}
     environment:
       APP_DATABASE_URL: postgresql://yugma_app:${APP_PASSWORD}@db/yugma
       JWT_SECRET: ${JWT_SECRET:?missing}

@@ -11,11 +11,12 @@ TABLES = {
     "geolocation": "geolocation_zip_code_prefix geolocation_lat geolocation_lng geolocation_city geolocation_state",
     "categories": "product_category_name product_category_name_english",
 }
+ORDER_KEY = "orders.order_id"
 JOINS = [
     ("orders.customer_id", "customers.customer_id"),
-    ("order_items.order_id", "orders.order_id"),
-    ("order_payments.order_id", "orders.order_id"),
-    ("order_reviews.order_id", "orders.order_id"),
+    ("order_items.order_id", ORDER_KEY),
+    ("order_payments.order_id", ORDER_KEY),
+    ("order_reviews.order_id", ORDER_KEY),
     ("order_items.product_id", "products.product_id"),
     ("order_items.seller_id", "sellers.seller_id"),
     ("products.product_category_name", "categories.product_category_name"),

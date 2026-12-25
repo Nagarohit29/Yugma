@@ -1,0 +1,16 @@
+services:
+  benchmark:
+    image: yugma-backend:local
+    command: python -m tests.benchmark
+    networks: [database, tools]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: ["./tests:/srv/tests:ro"]
+    environment:
+      DATABASE_URL: postgresql://yugma_readonly:${ANALYTICS_PASSWORD}@db/yugma
+      MCP_URL: http://mcp:8001/mcp
+      MCP_SECRET: ${MCP_SECRET}
+      MIN_ACCURACY: ${MIN_ACCURACY:-1.0}
+      MIN_AGREEMENT: ${MIN_AGREEMENT:-1.0}

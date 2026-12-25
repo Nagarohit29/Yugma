@@ -6,7 +6,9 @@ export const metadata = {
   title: "Yugma · Verified business analytics",
   description: "Explore Olist data with SQL and Pandas side by side.",
 };
-export default function Layout({ children }: { children: React.ReactNode }) {
+export default function Layout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
       <body>{children}</body>

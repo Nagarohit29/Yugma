@@ -26,5 +26,6 @@ def test_quality_fails_closed():
         "security_rating": "1",
         "duplicated_lines_density": "0",
     }
+    metrics = [{"metric": k, "value": v} for k, v in values.items()]
     with pytest.raises(ValueError):
-        check([{"metric": k, "value": v} for k, v in values.items()], False)
+        check(metrics, False)

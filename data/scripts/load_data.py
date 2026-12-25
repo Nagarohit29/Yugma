@@ -81,6 +81,10 @@ def load_table(db, table, names):
             while chunk := source.read(1024 * 1024):
                 stream.write(chunk)
     db.execute(corrupt_sql(table))
+    publish(db, table, columns)
+
+
+def publish(db, table, columns):
     for variant in ["clean", "corrupt"]:
         # Only the published snapshot is shared. Private rows require matching the signed user context.
         relation = f"{variant}.{table}"

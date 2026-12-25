@@ -17,7 +17,7 @@ const titles: Record<string, string[]> = {
   ],
   reset: ["Reset password", "Choose a new password.", "Save password"],
 };
-export default function Access({ mode }: { mode: string }) {
+export default function Access({ mode }: Readonly<{ mode: string }>) {
   const [options, setOptions] = useState({ google: false, mail: false });
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,7 +61,7 @@ export default function Access({ mode }: { mode: string }) {
           {signup && (
             <div className="pair">
               <label>
-                First name
+                <span>First name</span>
                 <input
                   required
                   maxLength={60}
@@ -71,7 +71,7 @@ export default function Access({ mode }: { mode: string }) {
                 />
               </label>
               <label>
-                Last name
+                <span>Last name</span>
                 <input
                   required
                   maxLength={60}
@@ -112,7 +112,7 @@ export default function Access({ mode }: { mode: string }) {
           )}
           {signup && (
             <label>
-              Preferred language
+              <span>Preferred language</span>
               <select name="language">
                 {languages.map((l) => (
                   <option key={l} value={l}>
@@ -138,18 +138,18 @@ export default function Access({ mode }: { mode: string }) {
             </span>
           </label>
         )}
-        {note && (
-          <p className="note" role="status">
-            {note}
-          </p>
-        )}
+        {note && <output className="note">{note}</output>}
         {mode === "forgot" && !options.mail ? (
           <p>
             Email recovery requires an SMTP connection. Signed-in users can
             change their password in Settings.
           </p>
         ) : (
-          <button type="submit" disabled={busy} className={signup ? "btn orange" : "btn"}>
+          <button
+            type="submit"
+            disabled={busy}
+            className={signup ? "btn orange" : "btn"}
+          >
             {busy ? "Please wait…" : action}
           </button>
         )}
@@ -180,7 +180,8 @@ export default function Access({ mode }: { mode: string }) {
           </>
         )}
         <p>
-          {login ? "New to Yugma? " : signup ? "Already have an account? " : ""}
+          {login && "New to Yugma? "}
+          {signup && "Already have an account? "}
           <Link href={login ? "/signup" : "/login"}>
             {login ? "Sign up" : "Log in"}
           </Link>
