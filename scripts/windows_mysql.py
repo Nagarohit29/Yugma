@@ -28,7 +28,7 @@ def execute(sql):
         capture_output=True,
     )
     if result.returncode:
-        code = re.search(r"ERROR [0-9]+", result.stderr)
+        code = re.search(r"ERROR \d+", result.stderr)
         raise SystemExit(
             "MySQL provisioning failed. Check yugma-admin and local grants. " + (code[0] if code else "")
         )

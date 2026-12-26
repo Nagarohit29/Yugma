@@ -135,7 +135,7 @@ export default function Access({
           )}
           {mode === "reset" && (
             <label>
-              Confirm password
+              <span>Confirm password</span>
               <input
                 type="password"
                 name="confirm"

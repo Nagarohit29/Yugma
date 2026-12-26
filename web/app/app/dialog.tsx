@@ -110,12 +110,13 @@ export function ConfirmDialog({
   );
 }
 
+async function removeAccount(confirmation: string) {
+  await api("me/delete", { confirmation });
+  window.location.replace("/");
+}
+
 export function DeleteAccount() {
   const [open, setOpen] = useState(false);
-  async function remove(confirmation: string) {
-    await api("me/delete", { confirmation });
-    window.location.replace("/");
-  }
   return (
     <div className="spread deletion">
       <span>
@@ -131,7 +132,7 @@ export function DeleteAccount() {
       {open && (
         <ConfirmDialog
           action="Delete account"
-          save={remove}
+          save={removeAccount}
           cancel={() => setOpen(false)}
         >
           This permanently deletes your account, conversations, preferences and
