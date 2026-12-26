@@ -70,16 +70,20 @@ def combine(parts, kind, side):
     return [{"value": left - right if side == "sql" else sum([left, -right])}]
 
 
+def require_results(rows, other, measure):
+    if rows != other or (rows and rows != [{"value": None}]):
+        return
+    if measure == "bestsellers":
+        raise product_dates("There are no recorded item sales for that period.")
+    raise Clarify("No matching data for this measure. Choose another period or filter.")
+
+
 def verify(state, tolerance):
     pairs = []
     same = True
     for left, right in zip(state["sql"], state["python"], strict=True):
         rows, other = left["rows"], right["rows"]
-        missing = not rows and not other or rows == other == [{"value": None}]
-        if missing:
-            if left["plan"].measure == "bestsellers":
-                raise product_dates("There are no recorded item sales for that period.")
-            raise Clarify("No matching data for this measure. Choose another period or filter.")
+        require_results(rows, other, left["plan"].measure)
         matched = left["plan"] == right["plan"] and agree(rows, other, tolerance)
         same = same and matched
         pairs.append(

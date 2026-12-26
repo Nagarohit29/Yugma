@@ -5,7 +5,7 @@ import asyncio
 import pandas as pd
 import pytest
 
-from app.agents.graph import run
+from app.agents.graph import require_results, run
 from app.agents.understanding import Clarify, followup, local_plan, normalize_period
 from app.analytics import Plan, resolve
 from app.verification import agree
@@ -57,6 +57,16 @@ def test_product_revenue_is_compared_independently():
     assert rows == [{"label": "p", "value": 1, "revenue": 12}, {"label": "q", "value": 1, "revenue": 8}]
     assert agree(rows, rows)
     assert not agree(rows, [rows[0], {**rows[1], "revenue": 25}])
+
+
+def test_only_matching_empty_sales_results_offer_a_new_date():
+    with pytest.raises(Clarify) as exc:
+        require_results([], [], "bestsellers")
+    assert exc.value.calendar
+    with pytest.raises(Clarify, match="No matching data"):
+        require_results([{"value": None}], [{"value": None}], "late")
+    # A one-sided empty result must continue to the disagreement check.
+    require_results([], [{"value": 1}], "bestsellers")
 
 
 def test_review_totals_do_not_double_count_items():
