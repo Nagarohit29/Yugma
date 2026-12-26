@@ -54,13 +54,18 @@ class Clarify(ValueError):
         self.calendar = calendar
 
 
+def product_dates(reason):
+    return Clarify(
+        reason
+        + " Choose a historical day to compare the five best-selling products, or select a full year.",
+        ["Top 5 products in 2017", "Top 5 products in 2018"],
+        {"min": FIRST_SALE.isoformat(), "max": LAST_SALE.isoformat()},
+    )
+
+
 def snapshot_choices(text):
     if re.search(r"\b" + PRODUCTS + r" (?:today|yesterday)$", text.strip(" .?!"), re.IGNORECASE):
-        return Clarify(
-            "Olist has no live sales. Choose a historical day to compare the five best-selling products, or select a full year.",
-            ["Top 5 products in 2017", "Top 5 products in 2018"],
-            {"min": FIRST_SALE.isoformat(), "max": LAST_SALE.isoformat()},
-        )
+        return product_dates("Olist has no live sales.")
     return Clarify("Olist is a frozen 2016–2018 snapshot. Choose a year in that range.")
 
 
@@ -69,6 +74,11 @@ def normalize_period(text):
     if not match:
         return text
     metric, token, year = match.groups()
+    if not (
+        re.fullmatch(PRODUCTS, metric)
+        or LOOKUP.get(metric.removesuffix(" by state")) in {"orders", "revenue", "units", "late"}
+    ):
+        return text
     if token in MONTHS:
         suffix = f"{MONTHS[token]:02}"
     elif re.fullmatch(r"q[1-4]", token):
@@ -154,6 +164,16 @@ def split_query(text):
     return parts, "list"
 
 
+def followup(base, part):
+    if part.startswith("by "):
+        metric, _, period = base.partition(" in ")
+        return metric.partition(" by ")[0] + " " + part + (" in " + period if period else "")
+    date = re.search(r"\b201[678](?=-\d{2}-\d{2}$|$)", base)
+    if date:
+        return base[: date.start()] + part + base[date.end() :]
+    return base + " in " + part
+
+
 async def understand(text, previous, frontier):
     if frontier.model:
         parsed = await frontier.ask(
@@ -171,16 +191,9 @@ async def understand(text, previous, frontier):
         r"(?:what about |how about |and |that )?(?:in )?(201[678]|by [a-z ]+)[?.]?", text, re.IGNORECASE
     )
     if follow and previous:
-        base = previous.strip(" .?!")
-        part = follow.group(1).lower()
-        if part.startswith("by "):
-            metric, _, period = base.partition(" in ")
-            return metric.partition(" by ")[0] + " " + part + (
-                " in " + period if period else ""
-            ), "English"
-        if re.search(r"\b201[678]$", base):
-            return base[:-4] + part, "English"
-        return base + " in " + part, "English"
+        if len(split_query(previous)[0]) > 1:
+            raise Clarify("Which measure and period should I use for the follow-up?")
+        return followup(previous.strip(" .?!"), follow.group(1).lower()), "English"
     return text, "English"
 
 

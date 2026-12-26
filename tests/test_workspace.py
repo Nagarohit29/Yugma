@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from app.agents.graph import run
-from app.agents.understanding import Clarify, local_plan, normalize_period
+from app.agents.understanding import Clarify, followup, local_plan, normalize_period
 from app.analytics import Plan, resolve
 from app.verification import agree
 from mcp_server.worker import calculate
@@ -33,7 +33,8 @@ def test_missing_year_requires_explicit_choice(question):
     with pytest.raises(Clarify) as exc:
         normalize_period(question)
     choices = exc.value.choices
-    assert choices and all(local_plan(q).period for q in choices)
+    assert choices
+    assert all(local_plan(q).period for q in choices)
 
 
 def test_yesterday_prompts_for_snapshot_day():
@@ -81,3 +82,9 @@ def test_quarter_boundaries():
     }
     plan = local_plan("Orders in Q3 2017")
     assert calculate(plan, frames) == [{"value": 2}]
+
+
+def test_followups_preserve_filters():
+    assert followup("Top 5 products on 2018-01-15", "2017") == "Top 5 products on 2017-01-15"
+    assert followup("Revenue in 2017", "by state") == "Revenue by state in 2017"
+    assert followup("Revenue by state in Q3 2017", "2018") == "Revenue by state in Q3 2018"

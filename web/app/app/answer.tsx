@@ -20,7 +20,7 @@ function Choices({
           onSubmit={(e) => {
             e.preventDefault();
             const day = new FormData(e.currentTarget).get("day");
-            ask("Top 5 products on " + day);
+            if (typeof day === "string") ask("Top 5 products on " + day);
           }}
         >
           <input

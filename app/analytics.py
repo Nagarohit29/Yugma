@@ -204,6 +204,9 @@ class Plan:
                 ]
             )
             return "\n".join(lines)
+        return self.python_aggregate(lines, op, value)
+
+    def python_aggregate(self, lines, op, value):
         args = "min_count=1" if op == "sum" else ""
         target = "df"
         if self.group:

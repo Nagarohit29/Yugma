@@ -81,15 +81,19 @@ def history(user=Depends(current)):
     }
 
 
+def require_history(result):
+    if not result:
+        raise HTTPException(404, "Query not found.")
+    return result
+
+
 @app.get("/api/history/{entry}", responses={404: {"description": "History entry not found"}})
 def read_entry(entry: UUID, user=Depends(current)):
     with database(user["id"]) as db:
         row = db.execute(
             "SELECT id,question,thread_id,result,flagged FROM history WHERE id=%s", (entry,)
         ).fetchone()
-        if not row:
-            raise HTTPException(404, "Query not found.")
-        return row
+        return require_history(row)
 
 
 @app.post("/api/history/{entry}/flag", responses={404: {"description": "History entry not found"}})
@@ -98,9 +102,7 @@ def flag(entry: UUID, user=Depends(current)):
         row = db.execute(
             "UPDATE history SET flagged=NOT flagged WHERE id=%s RETURNING flagged", (entry,)
         ).fetchone()
-        if not row:
-            raise HTTPException(404, "Query not found.")
-        return row
+        return require_history(row)
 
 
 @app.get("/api/history/{entry}/thread", responses={404: {"description": "History entry not found"}})
@@ -115,9 +117,7 @@ def conversation(entry: UUID, user=Depends(current)):
                ) recent ORDER BY created_at, id""",
             (entry, entry),
         ).fetchall()
-        if not rows:
-            raise HTTPException(404, "Query not found.")
-        return rows
+        return require_history(rows)
 
 
 def remember(db, user, plan):

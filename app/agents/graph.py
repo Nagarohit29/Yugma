@@ -11,7 +11,14 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.client import Frontier, redact
 from app.agents.retrieval import index
-from app.agents.understanding import Clarify, local_explanation, local_plan, split_query, understand
+from app.agents.understanding import (
+    Clarify,
+    local_explanation,
+    local_plan,
+    product_dates,
+    split_query,
+    understand,
+)
 from app.analytics import MEASURES, Plan, dimensions, plans
 from app.verification import agree
 
@@ -70,6 +77,8 @@ def verify(state, tolerance):
         rows, other = left["rows"], right["rows"]
         missing = not rows and not other or rows == other == [{"value": None}]
         if missing:
+            if left["plan"].measure == "bestsellers":
+                raise product_dates("There are no recorded item sales for that period.")
             raise Clarify("No matching data for this measure. Choose another period or filter.")
         matched = left["plan"] == right["plan"] and agree(rows, other, tolerance)
         same = same and matched
