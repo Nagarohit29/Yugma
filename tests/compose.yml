@@ -9,7 +9,7 @@ services:
     security_opt: [no-new-privileges:true]
     volumes: ["./tests:/srv/tests:ro"]
     environment:
-      DATABASE_URL: postgresql://yugma_readonly:${ANALYTICS_PASSWORD}@db/yugma
+      ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?missing}
       MCP_URL: http://mcp:8001/mcp
       MCP_SECRET: ${MCP_SECRET}
       MIN_ACCURACY: ${MIN_ACCURACY:-1.0}

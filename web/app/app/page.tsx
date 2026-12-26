@@ -18,6 +18,7 @@ import {
 import { Brand } from "../brand";
 import { api, type User, type Overview } from "../client";
 import { useConversation } from "./use-conversation";
+import Recents from "./recents";
 import Answer from "./answer";
 import Settings, { Avatar } from "./settings";
 
@@ -217,21 +218,17 @@ export default function Workspace() {
             </button>
           ))}
         </div>
-        {!!data.history.length && (
-          <div className="recent">
-            <h4>Recent</h4>
-            {data.history.slice(0, 7).map((h) => (
-              <button
-                disabled={busy}
-                title={h.question}
-                key={h.id}
-                className={page === "Chat" && active === h.id ? "active" : ""}
-                onClick={() => open(h.id)}
-              >
-                {h.question}
-              </button>
-            ))}
-          </div>
+        {!!data.chats.length && (
+          <Recents
+            chats={data.chats}
+            active={page === "Chat" ? entries.at(-1)?.thread_id : undefined}
+            disabled={busy}
+            open={open}
+            reload={load}
+            removed={(chat) => {
+              if (entries.at(-1)?.thread_id === chat) open("");
+            }}
+          />
         )}
         <div className="account">
           <button

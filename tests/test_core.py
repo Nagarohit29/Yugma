@@ -60,7 +60,7 @@ def test_bank():
 
 def test_corruption():
     assert "purchased_at" in corrupt_sql("orders")
-    assert "DD/MM/YYYY" in corrupt_sql("orders")
+    assert "%d/%m/%Y" in corrupt_sql("orders")
     assert "THEN NULL" in corrupt_sql("order_items")
     assert "UNION ALL" in corrupt_sql("order_items")
     assert "UNION ALL" not in corrupt_sql("customers")

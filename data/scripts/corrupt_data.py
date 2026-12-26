@@ -9,7 +9,7 @@ def corrupt_sql(table: str):
     fields = {name: name for name in TABLES[table].split()}
     if table == "orders":
         fields["order_purchase_timestamp"] = """CASE WHEN left(order_id,1)='a'
-            THEN to_char(order_purchase_timestamp::timestamp,'DD/MM/YYYY HH24:MI:SS')
+            THEN date_format(order_purchase_timestamp,'%d/%m/%Y %H:%i:%s')
             ELSE order_purchase_timestamp END AS purchased_at"""
     if table == "order_items":
         fields["price"] = "CASE WHEN left(order_id,2)='01' THEN NULL ELSE price END AS price"
@@ -17,4 +17,4 @@ def corrupt_sql(table: str):
     duplicates = (
         " UNION ALL SELECT * FROM source WHERE left(order_id,2)='02'" if table == "order_items" else ""
     )
-    return f"CREATE TABLE corrupt.{table} AS WITH source AS (SELECT {select} FROM clean.{table}) SELECT * FROM source{duplicates}"
+    return f"CREATE TABLE yugma_corrupt.{table} AS WITH source AS (SELECT {select} FROM yugma_clean.{table}) SELECT * FROM source{duplicates}"

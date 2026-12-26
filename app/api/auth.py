@@ -3,21 +3,22 @@ import os
 import secrets
 import smtplib
 import ssl
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import Literal
 from uuid import UUID, uuid4
 
 import jwt
-import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
+from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pymysql.err import IntegrityError
+
+from app.database import database
 
 router = APIRouter(responses={429: {"description": "Rate limit exceeded"}})
 
@@ -46,7 +47,7 @@ if GOOGLE:
         client_id=os.environ["GOOGLE_CLIENT_ID"],
         client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
         server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-        client_kwargs={"scope": "openid email profile"},
+        client_kwargs={"scope": "openid email profile", "code_challenge_method": "S256"},
     )
 
 
@@ -61,7 +62,7 @@ class Login(Email):
 class Names(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     first_name: str = Field(min_length=1, max_length=60)
-    last_name: str = Field(min_length=1, max_length=60)
+    last_name: str = Field(max_length=60)
 
 
 class Signup(Login):
@@ -87,13 +88,8 @@ class Reset(BaseModel):
     password: SecretStr = Field(min_length=8, max_length=128)
 
 
-@contextmanager
-def database(uid=None):
-    with psycopg.connect(os.environ["APP_DATABASE_URL"], row_factory=dict_row, connect_timeout=5) as db:
-        db.execute("SET LOCAL search_path=pg_catalog,accounts")
-        if uid:
-            db.execute("SELECT set_config('app.user_id',%s,true)", (str(uid),))
-        yield db
+class Deletion(BaseModel):
+    confirmation: Literal["DELETE"]
 
 
 def digest(value):
@@ -101,32 +97,33 @@ def digest(value):
 
 
 def consume(key, capacity, per_minute):
-    # Transaction-scoped lock coordinates workers and API replicas.
+    # Acquire an InnoDB row lock even for the first use of a bucket.
     with database() as db:
-        db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (key,))
+        db.execute(
+            """INSERT INTO buckets (bucket_key,tokens,updated_at) VALUES(%s,%s,NOW(6))
+                      ON DUPLICATE KEY UPDATE bucket_key=bucket_key""",
+            (key, capacity),
+        )
         row = db.execute(
-            """SELECT tokens,extract(epoch FROM clock_timestamp()-updated_at) AS elapsed
-                         FROM buckets WHERE key=%s""",
+            """SELECT tokens,TIMESTAMPDIFF(MICROSECOND,updated_at,NOW(6))/1000000 AS elapsed
+                         FROM buckets WHERE bucket_key=%s FOR UPDATE""",
             (key,),
         ).fetchone()
-        balance = (
-            capacity
-            if not row
-            else min(capacity, row["tokens"] + float(row["elapsed"]) * per_minute / 60)
-        )
+        balance = min(capacity, row["tokens"] + float(row["elapsed"]) * per_minute / 60)
         if balance < 1:
             raise RateLimitExceeded
         db.execute(
-            """INSERT INTO buckets VALUES (%s,%s,clock_timestamp())
-            ON CONFLICT(key) DO UPDATE SET tokens=excluded.tokens,updated_at=excluded.updated_at""",
-            (key, balance - 1),
+            "UPDATE buckets SET tokens=%s,updated_at=NOW(6) WHERE bucket_key=%s", (balance - 1, key)
         )
 
 
 def public(user):
-    return {
+    profile = {
         key: user[key] for key in ("first_name", "last_name", "email", "language", "theme", "show_code")
     }
+
+    profile["google_account"] = bool(user.get("google_sub"))
+    return profile
 
 
 def password_ok(user, password):
@@ -139,7 +136,7 @@ def password_ok(user, password):
 def issue(user, response):
     sid = uuid4()
     until = datetime.now(UTC) + timedelta(hours=8)
-    with database(user["id"]) as db:
+    with database() as db:
         db.execute("DELETE FROM sessions WHERE expires<now()")
         db.execute("INSERT INTO sessions VALUES (%s,%s,%s)", (sid, user["id"], until))
     token = jwt.encode(
@@ -170,7 +167,7 @@ def current(request: Request):
         uid, sid = UUID(claims["sub"]), UUID(claims["jti"])
     except (jwt.InvalidTokenError, ValueError, TypeError):
         raise HTTPException(401, "Please log in.") from None
-    with database(uid) as db:
+    with database() as db:
         user = db.execute(
             """SELECT u.*,s.id AS sid FROM users u JOIN sessions s ON u.id=s.user_id
                          WHERE u.id=%s AND s.id=%s AND s.expires>now() AND u.revision=%s""",
@@ -190,21 +187,29 @@ def options():
 def signup(body: Signup, response: Response):
     consume("registrations", 20, 4)
     email = body.email.lower()
-    with database() as db:
-        user = db.execute(
-            """INSERT INTO users(email,password_hash,first_name,last_name,language)
-            VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING *""",
-            (
-                email,
-                HASH.hash(body.password.get_secret_value()),
-                body.first_name.strip(),
-                body.last_name.strip(),
-                body.language,
-            ),
-        ).fetchone()
-    if not user:
-        raise HTTPException(409, "Account could not be created. Try logging in.")
+    uid = uuid4()
+    try:
+        with database() as db:
+            db.execute(
+                """INSERT INTO users(id,email,password_hash,first_name,last_name,language)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (
+                    uid,
+                    email,
+                    HASH.hash(body.password.get_secret_value()),
+                    body.first_name.strip(),
+                    body.last_name.strip(),
+                    body.language,
+                ),
+            )
+            user = read_user(db, uid)
+    except IntegrityError:
+        raise HTTPException(409, "Account could not be created. Try logging in.") from None
     return issue(user, response)
+
+
+def read_user(db, uid):
+    return db.execute("SELECT * FROM users WHERE id=%s", (uid,)).fetchone()
 
 
 @router.post("/login", responses={401: {"description": "Invalid credentials"}})
@@ -226,22 +231,38 @@ def me(user=Depends(current)):
 
 @router.post("/logout")
 def logout(response: Response, user=Depends(current)):
-    with database(user["id"]) as db:
-        db.execute("DELETE FROM sessions WHERE id=%s", (user["sid"],))
+    with database() as db:
+        db.execute("DELETE FROM sessions WHERE id=%s AND user_id=%s", (user["sid"], user["id"]))
+    return sign_out(response)
+
+
+def sign_out(response):
     response.delete_cookie(COOKIE, secure=SECURE, httponly=True, samesite="lax")
     return {"ok": True}
 
 
 @router.patch("/me")
 def update(body: Settings, user=Depends(current)):
-    with database(user["id"]) as db:
-        return public(
-            db.execute(
-                """UPDATE users SET first_name=%s,last_name=%s,language=%s,theme=%s,show_code=%s
-            WHERE id=%s RETURNING *""",
-                (body.first_name, body.last_name, body.language, body.theme, body.show_code, user["id"]),
-            ).fetchone()
+    with database() as db:
+        db.execute(
+            """UPDATE users SET first_name=%s,last_name=%s,language=%s,theme=%s,show_code=%s
+            WHERE id=%s""",
+            (body.first_name, body.last_name, body.language, body.theme, body.show_code, user["id"]),
         )
+        return public(read_user(db, user["id"]))
+
+
+@router.post("/me/delete", responses={409: {"description": "Session changed"}})
+def delete_account(body: Deletion, response: Response, user=Depends(current)):
+    with database() as db:
+        removed = db.execute(
+            "DELETE FROM users WHERE id=%s AND revision=%s", (user["id"], user["revision"])
+        )
+        if removed.rowcount != 1:
+            raise HTTPException(409, "Sign in again to delete your account.")
+        uid = str(user["id"])
+        db.execute("DELETE FROM buckets WHERE bucket_key IN (%s,%s)", ("query" + uid, "password" + uid))
+    return sign_out(response)
 
 
 @router.post(
@@ -252,16 +273,17 @@ def password(body: Change, response: Response, user=Depends(current)):
     consume("password" + str(user["id"]), 5, 1)
     if not password_ok(user, body.current):
         raise HTTPException(400, "Check your current password.")
-    with database(user["id"]) as db:
+    with database() as db:
         changed = db.execute(
             """UPDATE users SET password_hash=%s,revision=revision+1,reset_hash=NULL
-                WHERE id=%s AND revision=%s RETURNING *""",
+                WHERE id=%s AND revision=%s""",
             (HASH.hash(body.password.get_secret_value()), user["id"], user["revision"]),
-        ).fetchone()
+        ).rowcount
         if not changed:
             raise HTTPException(409, "Log in again.")
         db.execute("DELETE FROM sessions WHERE user_id=%s", (user["id"],))
-    return issue(changed, response)
+        updated = read_user(db, user["id"])
+    return issue(updated, response)
 
 
 def send_reset(email, token):
@@ -290,8 +312,8 @@ def forgot(body: Email, tasks: BackgroundTasks):
     token = secrets.token_urlsafe(40)
     with database() as db:
         if db.execute(
-            """UPDATE users SET reset_hash=%s,reset_until=now()+interval '15 minutes'
-                     WHERE email=%s""",
+            """UPDATE users SET reset_hash=%s,reset_until=DATE_ADD(NOW(6),INTERVAL 15 MINUTE)
+                     WHERE email=%s AND password_hash IS NOT NULL""",
             (digest(token), email),
         ).rowcount:
             tasks.add_task(send_reset, email, token)
@@ -302,12 +324,19 @@ def forgot(body: Email, tasks: BackgroundTasks):
 def reset(body: Reset):
     consume("resets", 15, 3)
     with database() as db:
-        if not db.execute(
-            """UPDATE users SET password_hash=%s,reset_hash=NULL,revision=revision+1
-                   WHERE reset_hash=%s AND reset_until>now()""",
-            (HASH.hash(body.password.get_secret_value()), digest(body.token)),
-        ).rowcount:
-            raise HTTPException(400, "Invalid or expired link.")
+        user = db.execute(
+            """SELECT id FROM users WHERE reset_hash=%s AND reset_until>NOW(6)
+                    AND password_hash IS NOT NULL FOR UPDATE""",
+            (digest(body.token),),
+        ).fetchone()
+        if not user:
+            raise HTTPException(400, "Invalid or expired link. Request a new one.")
+        db.execute(
+            """UPDATE users SET password_hash=%s,reset_hash=NULL,reset_until=NULL,
+                    revision=revision+1 WHERE id=%s""",
+            (HASH.hash(body.password.get_secret_value()), user["id"]),
+        )
+        db.execute("DELETE FROM sessions WHERE user_id=%s", (user["id"],))
     return {"ok": True}
 
 
@@ -329,24 +358,42 @@ async def google(request: Request):
 async def callback(request: Request):
     if not GOOGLE:
         raise HTTPException(404)
-    token = await oauth.google.authorize_access_token(request)
-    info = token["userinfo"]
-    if not info.get("email_verified"):
-        raise HTTPException(403, "Verification required.")
-    with database() as db:
-        user = db.execute(
-            """INSERT INTO users(email,first_name,last_name,google_sub) VALUES (%s,%s,%s,%s)
-              ON CONFLICT(email) DO UPDATE SET google_sub=excluded.google_sub
-              WHERE users.google_sub=excluded.google_sub RETURNING *""",
-            (
-                info["email"].lower(),
-                info.get("given_name", "User"),
-                info.get("family_name", ""),
-                info["sub"],
-            ),
-        ).fetchone()
-    if not user:
-        raise HTTPException(409, "Use your original sign-in method.")
+    try:
+        token = await oauth.google.authorize_access_token(request)
+    except OAuthError:
+        return login_error("google")
+    info = token.get("userinfo") or {}
+    if info.get("email_verified") is not True or not info.get("sub") or not info.get("email"):
+        return login_error("verify")
+    try:
+        user = google_account(info)
+    except IntegrityError:
+        return login_error("conflict")
     response = RedirectResponse(ORIGIN + "/app", status_code=303)
     issue(user, response)
     return response
+
+
+def login_error(reason):
+    return RedirectResponse(ORIGIN + "/login?error=" + reason, status_code=303)
+
+
+def google_account(info):
+    # Identity is the verified Google subject. Never link accounts based only on email.
+    with database() as db:
+        user = db.execute("SELECT * FROM users WHERE google_sub=%s", (info["sub"],)).fetchone()
+        if user:
+            return user
+        uid = uuid4()
+        db.execute(
+            """INSERT INTO users(id,email,first_name,last_name,google_sub)
+               VALUES(%s,%s,%s,%s,%s)""",
+            (
+                uid,
+                info["email"].lower(),
+                (info.get("given_name") or "User")[:60],
+                (info.get("family_name") or "")[:60],
+                info["sub"],
+            ),
+        )
+        return read_user(db, uid)

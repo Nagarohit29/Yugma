@@ -4,7 +4,7 @@ import json
 import subprocess
 from uuid import UUID
 
-import psycopg
+import pymysql
 
 from app.agents.bank import candidates
 from app.verification import agree
@@ -18,7 +18,7 @@ def main():
             left = run_sql_query(example["sql"], UUID(int=0))
             right = run_python_query(example["pandas"], UUID(int=0))
             matched = agree(left["rows"], right["rows"])
-        except (psycopg.Error, ValueError, subprocess.SubprocessError) as exc:
+        except (pymysql.Error, ValueError, subprocess.SubprocessError) as exc:
             print(json.dumps({"failure": type(exc).__name__}))
             matched = False
         if not matched:

@@ -1,13 +1,13 @@
+import json
 import os
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import langsmith
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.agents.bank import HOLDOUT, difficulty, fingerprint
@@ -65,16 +65,31 @@ class Question(BaseModel):
 
 @app.get("/api/history")
 def history(user=Depends(current)):
-    with database(user["id"]) as db:
-        records = db.execute("""SELECT id,question,language,thread_id,status,created_at,flagged FROM history
-                         ORDER BY created_at DESC LIMIT 100""").fetchall()
-        stats = db.execute("""SELECT count(*) FILTER(WHERE created_at>=now()-interval '7 days') AS week,
-                        avg(latency_ms) AS latency,
-                        count(*) FILTER(WHERE flagged OR status='Unresolved') AS flagged,
-                        avg((status='Verified')::int) FILTER(WHERE status IN ('Verified','Unresolved')) AS agreement
-                        FROM history""").fetchone()
+    uid = user["id"]
+    with database() as db:
+        records = db.execute(
+            """SELECT id,question,language,thread_id,status,created_at,flagged FROM history
+                         WHERE user_id=%s ORDER BY created_at DESC LIMIT 100""",
+            (uid,),
+        ).fetchall()
+        chats = db.execute(
+            """SELECT c.id,c.title,c.pinned,
+                      (SELECT h.id FROM history h WHERE h.user_id=c.user_id AND h.thread_id=c.id
+                       ORDER BY created_at DESC,id DESC LIMIT 1) AS entry_id
+                      FROM chats c WHERE c.user_id=%s ORDER BY c.pinned DESC,c.updated_at DESC""",
+            (uid,),
+        ).fetchall()
+        stats = db.execute(
+            """SELECT COUNT(IF(created_at>=NOW()-INTERVAL 7 DAY,1,NULL)) AS week,
+                        AVG(latency_ms) AS latency,
+                        COUNT(IF(flagged OR status='Unresolved',1,NULL)) AS flagged,
+                        AVG(IF(status IN ('Verified','Unresolved'),status='Verified',NULL)) AS agreement
+                        FROM history WHERE user_id=%s""",
+            (uid,),
+        ).fetchone()
     return {
         "history": records,
+        "chats": chats,
         "stats": stats,
         "starters": STARTERS,
         "frontier": bool(os.getenv("FRONTIER_MODEL")),
@@ -87,47 +102,88 @@ def require_history(result):
     return result
 
 
-@app.get("/api/history/{entry}", responses={404: {"description": "History entry not found"}})
+NOT_FOUND = {404: {"description": "History entry not found"}}
+
+
+class ChatUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    pinned: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if self.title is None and self.pinned is None:
+            raise ValueError("Provide a chat title or pin setting")
+        return self
+
+
+@app.patch("/api/chats/{chat}", responses=NOT_FOUND)
+def update_chat(chat: UUID, body: ChatUpdate, user=Depends(current)):
+    with database() as db:
+        require_history(
+            db.execute(
+                """UPDATE chats SET title=COALESCE(%s,title),pinned=COALESCE(%s,pinned)
+            WHERE user_id=%s AND id=%s""",
+                (body.title, body.pinned, user["id"], chat),
+            ).rowcount
+        )
+    return {"ok": True}
+
+
+@app.post("/api/chats/{chat}/delete", responses=NOT_FOUND)
+def delete_chat(chat: UUID, user=Depends(current)):
+    with database() as db:
+        require_history(
+            db.execute("DELETE FROM chats WHERE user_id=%s AND id=%s", (user["id"], chat)).rowcount
+        )
+    return {"ok": True}
+
+
+@app.get("/api/history/{entry}", responses=NOT_FOUND)
 def read_entry(entry: UUID, user=Depends(current)):
-    with database(user["id"]) as db:
+    with database() as db:
         row = db.execute(
-            "SELECT id,question,thread_id,result,flagged FROM history WHERE id=%s", (entry,)
+            "SELECT id,question,thread_id,result,flagged FROM history WHERE user_id=%s AND id=%s",
+            (user["id"], entry),
         ).fetchone()
         return require_history(row)
 
 
-@app.post("/api/history/{entry}/flag", responses={404: {"description": "History entry not found"}})
+@app.post("/api/history/{entry}/flag", responses=NOT_FOUND)
 def flag(entry: UUID, user=Depends(current)):
-    with database(user["id"]) as db:
-        row = db.execute(
-            "UPDATE history SET flagged=NOT flagged WHERE id=%s RETURNING flagged", (entry,)
-        ).fetchone()
-        return require_history(row)
+    with database() as db:
+        keys = (user["id"], entry)
+        require_history(
+            db.execute(
+                "UPDATE history SET flagged=NOT flagged WHERE user_id=%s AND id=%s", keys
+            ).rowcount
+        )
+        return db.execute("SELECT flagged FROM history WHERE user_id=%s AND id=%s", keys).fetchone()
 
 
-@app.get("/api/history/{entry}/thread", responses={404: {"description": "History entry not found"}})
+@app.get("/api/history/{entry}/thread", responses=NOT_FOUND)
 def conversation(entry: UUID, user=Depends(current)):
-    """Restore the selected answer with nearby context, scoped to its owner by RLS."""
-    with database(user["id"]) as db:
+    uid = user["id"]
+    with database() as db:
         rows = db.execute(
             """SELECT id,question,thread_id,result,flagged FROM (
                    SELECT id,question,thread_id,result,flagged,created_at FROM history
-                   WHERE thread_id=(SELECT thread_id FROM history WHERE id=%s)
+                   WHERE user_id=%s AND thread_id=(SELECT thread_id FROM history WHERE user_id=%s AND id=%s)
                    ORDER BY (id=%s) DESC, created_at DESC, id LIMIT 100
                ) recent ORDER BY created_at, id""",
-            (entry, entry),
+            (uid, uid, entry, entry),
         ).fetchall()
         return require_history(rows)
 
 
-def remember(db, user, plan):
+def remember(db, user, plan, thread):
     if plan is None or plan in HOLDOUT:
         return
     example = plan.example(difficulty(plan), "auto-agreed")
     db.execute(
-        """INSERT INTO examples(user_id,fingerprint,example) VALUES (%s,%s,%s)
-               ON CONFLICT DO NOTHING""",
-        (user["id"], fingerprint(example["question"]), Jsonb(example)),
+        """INSERT INTO examples(user_id,thread_id,fingerprint,example) VALUES (%s,%s,%s,%s)
+               ON DUPLICATE KEY UPDATE active=active""",
+        (user["id"], thread, fingerprint(example["question"]), json.dumps(example)),
     )
 
 
@@ -141,14 +197,15 @@ def remember(db, user, plan):
 async def query(body: Question, user=Depends(current)):
     start = time.monotonic()
     consume("query" + str(user["id"]), 10, 6)
-    with database(user["id"]) as db:
+    with database() as db:
         prev = db.execute(
-            """SELECT resolved FROM history WHERE session_id=%s AND thread_id=%s
+            """SELECT resolved FROM history WHERE user_id=%s AND session_id=%s AND thread_id=%s
                         AND status='Verified' ORDER BY created_at DESC LIMIT 1""",
-            (user["sid"], body.thread_id),
+            (user["id"], user["sid"], body.thread_id),
         ).fetchone()
         examples = db.execute(
-            "SELECT example FROM examples WHERE active ORDER BY version DESC LIMIT 30"
+            "SELECT example FROM examples WHERE user_id=%s AND active ORDER BY version DESC LIMIT 30",
+            (user["id"],),
         ).fetchall()
     try:
         with langsmith.tracing_context(enabled=False):
@@ -167,11 +224,18 @@ async def query(body: Question, user=Depends(current)):
         ) from None
     elapsed = round((time.monotonic() - start) * 1000)
     trace(result["status"], elapsed, result["usage"])
-    with database(user["id"]) as db:
-        row = db.execute(
-            """INSERT INTO history(user_id,session_id,thread_id,question,language,resolved,status,result,latency_ms)
-                      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id,question,thread_id,result,flagged""",
+    with database() as db:
+        entry = str(uuid4())
+        db.execute(
+            """INSERT INTO chats(user_id,id,title) VALUES (%s,%s,%s)
+                   ON DUPLICATE KEY UPDATE updated_at=NOW(6)""",
+            (user["id"], body.thread_id, body.question.strip()),
+        )
+        db.execute(
+            """INSERT INTO history(id,user_id,session_id,thread_id,question,language,resolved,status,result,latency_ms)
+                      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
+                entry,
                 user["id"],
                 user["sid"],
                 body.thread_id,
@@ -179,9 +243,15 @@ async def query(body: Question, user=Depends(current)):
                 result["language"],
                 result["resolved"],
                 result["status"],
-                Jsonb(result),
+                json.dumps(result),
                 elapsed,
             ),
-        ).fetchone()
-        remember(db, user, plan)
-    return row
+        )
+        remember(db, user, plan, body.thread_id)
+    return {
+        "id": entry,
+        "question": body.question,
+        "thread_id": body.thread_id,
+        "result": result,
+        "flagged": False,
+    }

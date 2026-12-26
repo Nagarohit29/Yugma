@@ -13,9 +13,12 @@ export default function Policy() {
       <h2 id="privacy">Privacy</h2>
       <p>
         The service stores your account details, preferences, questions, results
-        and flags in PostgreSQL. It uses a session cookie. A query can refer
-        back to the last verified question in its current conversation. Approved
-        query patterns may be reused in your account.
+        and flags in MySQL. It uses a session cookie. A query can refer back to
+        the last verified question in its current conversation. Approved query
+        patterns may be reused in your account. Deleting a chat removes its
+        saved turns. Deleting your account removes your profile, sessions, chat
+        history and saved patterns from the active database. Earlier backup
+        copies may still exist.
       </p>
       <p>
         When the optional frontier service is enabled, questions and analytics

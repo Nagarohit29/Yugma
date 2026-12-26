@@ -6,6 +6,7 @@ export type User = {
   language: string;
   theme: string;
   show_code: boolean;
+  google_account: boolean;
 };
 export type Row = {
   label?: string;
@@ -44,7 +45,14 @@ export type RecordItem = Omit<Entry, "result"> & {
   status: string;
   created_at: string;
 };
+export type Chat = {
+  id: string;
+  title: string;
+  pinned: boolean;
+  entry_id: string;
+};
 export type Overview = {
+  chats: Chat[];
   history: RecordItem[];
   stats: {
     agreement: number | null;

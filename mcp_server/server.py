@@ -11,13 +11,13 @@ from functools import lru_cache
 from threading import BoundedSemaphore
 from uuid import UUID
 
-import psycopg
 from mcp.server.fastmcp import FastMCP
-from psycopg.rows import dict_row
+from pymysql.cursors import DictCursor
 from starlette.responses import Response
 
 from app.analytics import resolve
 from app.catalog import TABLES, dictionary
+from app.database import connect
 
 mcp = FastMCP("Yugma", host="0.0.0.0", stateless_http=True, json_response=True, log_level="WARNING")
 DATASET = os.getenv("DATASET", "clean")
@@ -31,15 +31,11 @@ workers = BoundedSemaphore(2)
 
 @contextmanager
 def connection(user_id: UUID):
-    with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=4) as db:
-        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        if db.execute("SELECT current_user").fetchone()[0] != "yugma_readonly":
+    with connect("yugma_readonly", "ANALYTICS_PASSWORD", "yugma_" + DATASET) as db:
+        db.execute("SET SESSION MAX_EXECUTION_TIME=%s", (TIMEOUT,))
+        db.execute("START TRANSACTION READ ONLY")
+        if db.execute("SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)").fetchone()[0] != "yugma_readonly":
             raise PermissionError("Reader role required")
-        db.execute(
-            "SELECT set_config('app.user_id', %s, true), set_config('statement_timeout', %s, true)",
-            (str(user_id), str(TIMEOUT)),
-        )
-        db.execute(f"SET LOCAL search_path = pg_catalog, {DATASET}")
         yield db
 
 
@@ -59,10 +55,10 @@ def get_schema() -> dict[str, object]:
             rows = db.execute(
                 """SELECT column_name,data_type FROM information_schema.columns
                               WHERE table_schema=%s AND table_name=%s""",
-                (DATASET, table),
+                ("yugma_" + DATASET, table),
             ).fetchall()
             types = dict(rows)
-            if set(types) - {"owner_id"} != set(cols):
+            if set(types) != set(cols):
                 raise ValueError("Analytics schema has drifted")
             for col, details in cols.items():
                 details["type"] = types[col]
@@ -82,10 +78,10 @@ def run_sql_query(query: str, user_id: UUID) -> dict[str, object]:
     date = "orders.order_purchase_timestamp"
     if DATASET == "corrupt":
         date = """(CASE WHEN purchased_at LIKE '__/__/____%' THEN
-            to_char(to_timestamp(purchased_at,'DD/MM/YYYY HH24:MI:SS'),'YYYY-MM-DD HH24:MI:SS')
+            CONCAT(SUBSTR(purchased_at,7,4),'-',SUBSTR(purchased_at,4,2),'-',LEFT(purchased_at,2),SUBSTR(purchased_at,11))
             ELSE purchased_at END)"""
     statement = plan.sql().replace("orders.date", date)
-    with connection(user_id) as db, db.cursor(row_factory=dict_row) as cur:
+    with connection(user_id) as db, db.cursor(DictCursor) as cur:
         cur.execute(f"SELECT * FROM ({statement}) AS result LIMIT {MAX_ROWS + 1}")
         rows = capped(cur.fetchall(), MAX_ROWS)
     for row in rows:

@@ -7,12 +7,11 @@ import statistics
 import time
 from uuid import uuid4
 
-import psycopg
-
 from app.agents.bank import HOLDOUT, difficulty
 from app.agents.client import tools
 from app.agents.graph import run
 from app.agents.understanding import local_plan
+from app.database import connect
 from app.verification import agree
 
 # These questions must never be drawn from the growing bank.
@@ -24,11 +23,11 @@ QUESTIONS = {
     "Revenue by state in 2018": """SELECT customer_state,sum(price) FROM customers JOIN orders USING(customer_id)
         JOIN order_items USING(order_id) WHERE purchase_year='2018' GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
     "Orders by year": "SELECT purchase_year,count(*) FROM orders GROUP BY 1 ORDER BY 2 DESC,1",
-    "Average rating by state in 2017": """SELECT customer_state,avg(review_score::int) FROM customers JOIN orders USING(customer_id)
+    "Average rating by state in 2017": """SELECT customer_state,avg(CAST(review_score AS DECIMAL(10,5))) FROM customers JOIN orders USING(customer_id)
         JOIN order_reviews USING(order_id) WHERE purchase_year='2017' GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
     "Payments by payment type": """SELECT payment_type,sum(payment_value) FROM order_payments GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
     "Late delivery percentage by state in 2018": """SELECT customer_state,
-       100.0 * count(*) FILTER(WHERE order_delivered_customer_date > order_estimated_delivery_date) / count(*)
+       100.0 * sum(order_delivered_customer_date > order_estimated_delivery_date) / count(*)
        FROM customers JOIN orders USING(customer_id)
        WHERE purchase_year='2018' AND order_delivered_customer_date IS NOT NULL AND order_estimated_delivery_date IS NOT NULL
        GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
@@ -46,9 +45,8 @@ def reference(variant):
              THEN substring(purchased_at,7,4) ELSE left(purchased_at,4) END"""
     )
     expected = {}
-    with psycopg.connect(os.environ["DATABASE_URL"]) as db:
-        db.execute("SET TRANSACTION READ ONLY")
-        db.execute("SELECT set_config('search_path',%s,true)", (variant,))
+    with connect("yugma_readonly", "ANALYTICS_PASSWORD", "yugma_" + variant) as db:
+        db.execute("START TRANSACTION READ ONLY")
         for question, statement in QUESTIONS.items():
             rows = db.execute(statement.replace("purchase_year", date)).fetchall()
             expected[question] = [

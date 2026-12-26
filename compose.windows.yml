@@ -1,0 +1,28 @@
+# Docker Desktop talks to the existing Windows service over TLS.
+x-database: &database
+  MYSQL_HOST: host.docker.internal
+  MYSQL_CA: /run/yugma/ca.pem
+x-ca: &ca "${YUGMA_MYSQL_CA}:/run/yugma/ca.pem:ro"
+services:
+  mysql:
+    profiles: ["isolated"]
+  init:
+    depends_on: !reset {}
+    networks: [windows]
+    environment:
+      <<: *database
+      MYSQL_ADMIN_USER: yugma_loader
+      MYSQL_LOADER_PASSWORD: ${MYSQL_LOADER_PASSWORD:?missing}
+      MYSQL_ROOT_PASSWORD: !reset null
+      APP_PASSWORD: !reset null
+      ANALYTICS_PASSWORD: !reset null
+    volumes: [*ca]
+  mcp:
+    networks: [windows]
+    environment: *database
+    volumes: [*ca]
+  api:
+    environment: *database
+    volumes: [*ca]
+networks:
+  windows: {}

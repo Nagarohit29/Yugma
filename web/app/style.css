@@ -1165,3 +1165,102 @@ tr:hover td {
     font-size: 10px;
   }
 }
+.chat-row,
+.chat-row button,
+.chat-actions button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.chat-row {
+  border-radius: 7px;
+}
+.chat-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-row svg {
+  flex-shrink: 0;
+}
+.chat-row button:last-child:not(.btn) {
+  width: 34px;
+  flex-shrink: 0;
+  justify-content: center;
+}
+.chat-actions {
+  padding: 4px;
+  margin: 4px 0 8px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.chat-actions button.danger:not(.btn),
+.settings .btn.danger {
+  color: #b12c35;
+}
+.dark .chat-actions button.danger:not(.btn),
+.dark .settings .btn.danger {
+  color: #ff9c9c;
+}
+.deletion {
+  padding-block: 12px;
+}
+.confirm {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  border-radius: 16px;
+  padding: 26px;
+  border: 1px solid var(--edge);
+  color: var(--ink);
+  background: var(--card);
+  box-shadow: 0 20px 60px #0002;
+  overflow: auto;
+}
+.confirm::backdrop {
+  background: rgba(9, 17, 28, 0.52);
+}
+.confirm h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 21px;
+}
+.confirm p {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+  font-weight: 400;
+}
+.confirm form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.confirm label {
+  font-size: 14px;
+}
+.confirm input {
+  display: block;
+  width: 100%;
+  margin-top: 9px;
+}
+.confirm .actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.confirm .btn {
+  padding: 10px 14px;
+  font-size: 14px;
+}
+.confirm .btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+.btn.destructive {
+  background: #b12c35;
+  color: #fff;
+}

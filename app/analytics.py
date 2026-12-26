@@ -125,14 +125,14 @@ class Plan:
             "count": f"COUNT({expr})",
             "nunique": f"COUNT(DISTINCT {expr})",
             "sum": f"SUM({expr})",
-            "mean": f"AVG({expr}::numeric)",
+            "mean": f"AVG(CAST({expr} AS DECIMAL(20,6)))",
         }[op]
         if self.measure == "bestsellers":
             aggregate += " AS value, SUM(order_items.price) AS revenue"
         else:
             aggregate += " AS value"
         if self.measure == "late":
-            aggregate = "AVG((orders.order_delivered_customer_date > orders.order_estimated_delivery_date)::int * 100) AS value"
+            aggregate = "AVG((orders.order_delivered_customer_date > orders.order_estimated_delivery_date) * 100) AS value"
         group = ""
         if self.group:
             table, col = GROUPS[self.group]
@@ -150,7 +150,7 @@ class Plan:
         if filters:
             lines.append("WHERE " + " AND ".join(filters))
         if group:
-            lines.extend(["GROUP BY 1", "ORDER BY value DESC NULLS LAST, 1 ASC", f"LIMIT {self.top}"])
+            lines.extend(["GROUP BY 1", "ORDER BY value DESC, 1 ASC", f"LIMIT {self.top}"])
         return "\n".join(lines)
 
     def filters(self):

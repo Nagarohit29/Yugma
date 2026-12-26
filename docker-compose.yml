@@ -10,26 +10,25 @@ x-python: &python
   mem_limit: 1g
 
 services:
-  db:
-    image: postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8
+  mysql:
+    image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
     environment:
-      POSTGRES_DB: yugma
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing}
     networks: [database]
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: [mysqldata:/var/lib/mysql]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "yugma"]
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
       interval: 3s
       timeout: 4s
-      retries: 30
+      retries: 40
   init:
     <<: *python
     command: python -m data.scripts.load_data
     networks: [database]
     depends_on:
-      db: {condition: service_healthy}
+      mysql: {condition: service_healthy}
     environment:
-      ADMIN_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db/yugma
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing}
       ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?missing}
       APP_PASSWORD: ${APP_PASSWORD:?missing}
       SAMPLE_DATA: ${SAMPLE_DATA:-false}
@@ -46,7 +45,7 @@ services:
     depends_on:
       init: {condition: service_completed_successfully}
     environment:
-      DATABASE_URL: postgresql://yugma_readonly:${ANALYTICS_PASSWORD}@db/yugma
+      ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?missing}
       DATASET: ${DATASET:-clean}
       MCP_SECRET: ${MCP_SECRET:?missing}
       QUERY_TIMEOUT_MS: ${QUERY_TIMEOUT_MS:-8000}
@@ -62,7 +61,7 @@ services:
     depends_on:
       mcp: {condition: service_healthy}
     environment:
-      APP_DATABASE_URL: postgresql://yugma_app:${APP_PASSWORD}@db/yugma
+      APP_PASSWORD: ${APP_PASSWORD:?missing}
       JWT_SECRET: ${JWT_SECRET:?missing}
       MCP_SECRET: ${MCP_SECRET}
       MCP_URL: http://mcp:8001/mcp
@@ -97,7 +96,7 @@ services:
     environment:
       API_ORIGIN: http://api:8000
 volumes:
-  pgdata:
+  mysqldata:
 networks:
   database: {internal: true}
   tools: {internal: true}

@@ -90,6 +90,58 @@ async function mobileSignIn(page, email, password) {
   );
 }
 
+async function chatControls(page) {
+  await button(page, "Open menu").click();
+  const options = (name) => button(page, "Options for " + name);
+  await options(productQuestion).click();
+  await button(page, "Rename").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Chat name").fill("Product report");
+  await button(dialog, "Rename chat").click();
+  await options("Product report").click();
+  await button(page, "Pin").click();
+  await page.locator(".recent [aria-label=Pinned]").waitFor();
+  await page.reload();
+  await button(page, "Open menu").click();
+  assert.equal(
+    await page.locator(".chat-row").first().innerText(),
+    "Product report",
+  );
+  await options("Product report").click();
+  await button(page, "Unpin").click();
+  await page
+    .locator(".recent [aria-label=Pinned]")
+    .waitFor({ state: "detached" });
+  await options("Product report").click();
+  await button(page, "Delete").click();
+  await button(dialog, "Cancel").click();
+  await options("Product report").click();
+  await button(page, "Delete").click();
+  await button(dialog, "Delete chat").click();
+  await page
+    .getByRole("heading", { name: "What would you like to know?" })
+    .waitFor();
+  await button(page, "Open menu").click();
+  await options("Product report").waitFor({ state: "detached" });
+  await button(page, "Settings").click();
+}
+
+async function removeAccount(page) {
+  await button(page, "Delete account").click();
+  const dialog = page.getByRole("dialog");
+  const confirm = button(dialog, "Delete account");
+  await dialog.getByRole("textbox").fill("delete");
+  assert.equal(await confirm.isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await button(page, "Delete account").click();
+  assert.equal(await dialog.getByRole("textbox").inputValue(), "");
+  await dialog.getByRole("textbox").fill("DELETE");
+  await confirm.click();
+  await page.waitForURL(origin + "/");
+  await page.goto(origin + "/app");
+  await page.waitForURL(origin + "/login");
+}
+
 test(
   "Account, verified sales, date correction, private history and mobile preferences",
   { timeout: 120000 },
@@ -108,6 +160,8 @@ test(
     await checkAnswer(page);
     await checkSettings(page);
     await mobileSignIn(page, email, password);
+    await chatControls(page);
+    await removeAccount(page);
     assert.deepEqual(errors, []);
   },
 );

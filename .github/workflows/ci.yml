@@ -46,6 +46,7 @@ jobs:
           docker compose up -d --no-build
           curl --retry 20 --retry-all-errors --retry-delay 3 -fsS http://localhost:3000/api/health
           python -m tests.smoke
+          docker compose run -T --rm --no-deps -v "$PWD/tests:/srv/tests:ro" api python -m tests.accounts
           npm run test:browser --prefix web
   cloud-quality:
     name: SonarQube Cloud grades and duplication

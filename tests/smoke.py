@@ -30,6 +30,28 @@ def account(c):
     return {k: body[k] for k in ("email", "password")}
 
 
+def chat_controls(a, b, thread, path):
+    endpoint = "chats/" + thread
+    assert a.patch(endpoint, json={"title": "   "}).status_code == 422
+    assert a.patch(endpoint, json={"title": "  Annual report  ", "pinned": True}).is_success
+    assert b.patch(endpoint, json={"title": "Wrong account"}).status_code == 404
+    assert b.post(endpoint + "/delete", json={}).status_code == 404
+    chats = a.get("history").json()["chats"]
+    assert len(chats) == 1
+    assert chats[0]["title"] == "Annual report"
+    assert chats[0]["pinned"] is True
+    assert a.patch(endpoint, json={"pinned": False}).is_success
+    assert a.get(path).json()["question"] == "How many orders?"
+
+
+def remove_account(c):
+    for word in ("delete", "DELETE ", " DELETE", ""):
+        assert c.post("me/delete", json={"confirmation": word}).status_code == 422
+    assert c.get("me").is_success
+    assert c.post("me/delete", json={"confirmation": "DELETE"}).is_success
+    assert c.get("me").status_code == 401
+
+
 def main():
     with client() as a, client() as b:
         assert a.get("history").status_code == 401
@@ -58,6 +80,7 @@ def main():
         assert [turn["question"] for turn in turns] == ["How many orders?", "What about 2018?"]
         assert turns[0]["flagged"]
         assert b.get(path + "/thread").status_code == 404
+        chat_controls(a, b, thread, path)
         sales = ask("Top 5 products on 2018-01-15")["result"]
         assert sales["status"] == "Verified" and sales["parts"][0]["sql"][0]["revenue"] > 0
         assert ask("Revenue by state in Q1 2018")["result"]["status"] == "Verified"
@@ -79,7 +102,16 @@ def main():
         assert 429 in statuses and set(statuses) == {200, 429}, statuses
         assert b.get(path + "/thread").status_code == 404
         assert len(a.get(path + "/thread").json()) == 7
-    print("Account, history, RLS, query, settings, session and token bucket checks passed.")
+        assert a.post("chats/" + thread + "/delete", json={}).is_success
+        assert a.get(path).status_code == 404
+        assert not a.get("history").json()["history"]
+        assert b.get("history").json()["history"]
+        remove_account(a)
+        assert b.get("me").is_success
+        remove_account(b)
+    print(
+        "Account deletion, chat controls, history isolation, settings, session and rate limits passed."
+    )
 
 
 if __name__ == "__main__":

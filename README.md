@@ -1,6 +1,6 @@
 # Yugma
 
-Explore the Olist e-commerce snapshot with PostgreSQL and Pandas. In a local working copy, read `Docs/AGENT_MEMORY.md` first if available. Working notes and mockups stay private.
+Explore the Olist e-commerce snapshot with MySQL and Pandas. In a local working copy, read `Docs/AGENT_MEMORY.md` first if available. Working notes and mockups stay private.
 
 ## Run locally
 
@@ -12,7 +12,13 @@ python scripts/dataset.py
 ./scripts/local.ps1 up -d --no-build
 ```
 
-Open [Yugma](http://localhost:3000) and create a local account. After the initial build, double-click `Start-Yugma.cmd` on Windows to start Docker Desktop and reopen the app. Stop services with `./scripts/local.ps1 down`. On other platforms export independent random 64-character hex values for POSTGRES_PASSWORD, ANALYTICS_PASSWORD, APP_PASSWORD, JWT_SECRET and MCP_SECRET, then use `docker compose` in place of the PowerShell wrapper. Keep these values in a secret manager. Use a separate Compose project with SAMPLE_DATA=true for synthetic fixtures.
+Open [Yugma](http://localhost:3000) and create a local account. After the initial build, double-click `Start-Yugma.cmd` on Windows to start Docker Desktop and reopen the app. Stop services with `./scripts/local.ps1 down`. On other platforms export independent random 64-character hex values for MYSQL_ROOT_PASSWORD, ANALYTICS_PASSWORD, APP_PASSWORD, JWT_SECRET and MCP_SECRET, then use `docker compose` in place of the PowerShell wrapper. Keep these values in a secret manager. Use a separate Compose project with SAMPLE_DATA=true for synthetic fixtures.
+
+## Windows MySQL80
+
+The default Compose stack provisions an isolated MySQL 8.4 instance for development and CI. To use an existing Windows MySQL 8.0 installation on port 3306, install Git for Windows, prepare a Python 3.13 virtual environment at `.venv` with the locked requirements, and create a local `yugma-admin` login path with MySQL Config Editor. Run `./scripts/local.ps1 setup-windows` once before bringing up the stack. This command checks for naming conflicts, creates yugma_accounts, yugma_clean and yugma_corrupt, and creates three localhost-only TLS users. The service uses the MySQL installer's private certificate authority over Docker Desktop's host connection. The administrator login stays on the host. The public certificate file in the Windows user's local Yugma directory selects `compose.windows.yml` on subsequent runs.
+
+For a one-time import from the original Yugma PostgreSQL container, initialize MySQL with `./scripts/local.ps1 run --rm --no-deps init` and keep the destination empty. Run `./scripts/local.ps1 migrate` for an in-memory comparison with automatic rollback. Use `./scripts/local.ps1 migrate --commit` during a quiet period before switching the app. The copy verifies stored fields, checks the source again and leaves the old volume intact. Existing passwords remain valid. Sign in again because reset links and sessions do not migrate. Store and retire backup copies according to your retention requirements.
 
 ## Try the workspace
 
@@ -22,9 +28,11 @@ Open [Yugma](http://localhost:3000) and create a local account. After the initia
 4. Inspect SQL and Pandas, copy the answer or flag it. Open Dashboard and select a question to restore the conversation. The selected answer and up to 99 other recent turns are available on refresh. Follow-ups use the most recent verified question in that thread in the current login session.
 5. In Settings, edit your profile, choose a theme, change your password or hide generated code by default. The file button in chat loads a question from a small local text file.
 
+In **Recents**, use the three-dot menu to pin, rename or delete a conversation. Pinned conversations appear first. Deleting a conversation also removes its questions from Dashboard. **Settings → Delete account** requires the exact word `DELETE` in a confirmation dialog.
+
 ## How it works
 
-Next.js serves the public pages and authenticated workspace. A same-origin proxy forwards API requests to FastAPI. Session cookies, Argon2 password hashes, database-backed token buckets, and row policies protect private history. The public Olist snapshot is shared. Analytics run in a separate MCP service with a SELECT-only role. The worker supports a finite Pandas vocabulary and runs in a resource-limited Linux subprocess with a syscall allowlist. Oversized results are rejected before comparison.
+Next.js serves the public pages and authenticated workspace. A same-origin proxy forwards API requests to FastAPI. Session cookies, Argon2 password hashes, database-backed token buckets, and account-scoped queries with composite foreign keys protect private history. The public Olist snapshot is shared. Analytics run in a separate MCP service with a SELECT-only role. The worker supports a finite Pandas vocabulary and runs in a resource-limited Linux subprocess with a syscall allowlist. Oversized results are rejected before comparison.
 
 In local mode, a deterministic parser supplies a common interpretation to the SQL and Pandas compilers. The optional frontier adapter requests separate plans. LangGraph checks the ordered results and each part of a comparison. Unresolved results expose both paths. Agreement cannot detect a shared misunderstanding or bad source data. The historical dataset covers 2016–2018. Revenue means the gross sum of item prices, excluding freight, across statuses unless filtered.
 
@@ -35,6 +43,17 @@ The English catalog supports counts, revenue, shipping, payments, ratings, price
 See `.env.example` for optional integrations. The default local mode makes no inference calls. Only set FRONTIER_MODEL (dated Claude identifier) and FRONTIER_KEY to enable external processing. Set current per-million token prices for cost accounting. Use a separate TRACE_API_KEY for optional operational metrics. Keep automatic LangSmith tracing off. Google login uses the callback /api/google/callback. Password recovery requires SMTP over TLS. Use an HTTPS PUBLIC_ORIGIN in production.
 
 DATASET selects clean or corrupt. MAX_REPAIRS defaults to 2 and is capped at 3. NUMERIC_TOLERANCE defaults to 0.005 absolute. MAX_ROWS limits returned groups, default 100. QUERY_TIMEOUT_MS defaults to 8000. These are initial settings pending evaluation.
+
+### Google sign-in and password reset
+
+Create a Google OAuth web application with the exact redirect URI `http://localhost:3000/api/google/callback`. If the app is in testing, add the intended test users. Keep the downloaded JSON outside the repository. On Windows, use the following commands separately as each provider becomes available.
+
+```powershell
+./scripts/configure.ps1 -GoogleClientFile "C:\path\to\client.json"
+./scripts/configure.ps1 -Smtp
+```
+
+The SMTP prompt expects a host that supports implicit TLS on port 465, a username, a verified sender address and an app password. Each command encrypts settings with Windows DPAPI and restarts the API. The displayed flags show configuration presence. Verify delivery and Google consent with a real account after configuration. Reset links expire after 15 minutes, work once and end existing sessions. Google accounts use the verified Google subject and cannot replace a password account by matching its email. Production uses the HTTPS public origin and a corresponding exact Google callback URL.
 
 ## Verification
 
@@ -55,7 +74,7 @@ Run `python -m tests.smoke` only against an isolated test deployment. It creates
 
 The weekly GitHub benchmark exercises the real Kaggle snapshot and its deterministic variant on separate runners. For a local repeat, start the stack and run `./scripts/local.ps1 -f docker-compose.yml -f tests/compose.yml run --rm --no-deps benchmark`. The test runs eight held-out English questions three times each. Each variant has its own reference queries. The generated pairs and the growing pool exclude those eight plans. Output includes latency, agreement, accuracy and per-tier column retrieval scores calculated directly using the Ragas ID-based precision and recall definitions. The initial local regression floors MIN_ACCURACY and MIN_AGREEMENT are 1.0. Only derived aggregate metrics are uploaded. Automatic SonarQube analysis runs on pull requests and main. The separate GitHub check rejects missing or stale results and duplication of 1.3% or higher.
 
-Production deployment is a manual main-only GitHub workflow. It requires passing CI and both benchmark jobs. Configure the production environment with reviewers, AWS_REGION, ECS_CLUSTER and DEPLOY_ROLE_ARN. Restrict OIDC trust to this repository and environment. Provide private yugma-api, yugma-mcp and yugma-web ECS services with matching container names, ECR repositories yugma-backend and yugma-web, TLS, encrypted private PostgreSQL and runtime secret references. Grant the release role only the ECR, ECS and task role permissions those resources need. Use a separate provisioning job with ADMIN_URL for the initial database import. Keep backups encrypted and versioned. Check trace errors and disagreement rates weekly. Model hosting and training are separate.
+Production deployment is a manual main-only GitHub workflow. It requires passing CI and both benchmark jobs. Configure the production environment with reviewers, AWS_REGION, ECS_CLUSTER and DEPLOY_ROLE_ARN. Restrict OIDC trust to this repository and environment. Provide private yugma-api, yugma-mcp and yugma-web ECS services with matching container names, ECR repositories yugma-backend and yugma-web, TLS, encrypted private MySQL and runtime secret references. Grant the release role only the ECR, ECS and task role permissions those resources need. Use a separate MySQL provisioning job for the initial database import. Keep backups encrypted and versioned. Check trace errors and disagreement rates weekly. Model hosting and training are separate.
 
 ## Data attribution
 

@@ -1,5 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
+import { DeleteAccount } from "./dialog";
 import { api, languages, type User } from "../client";
 export function Avatar({ user }: Readonly<{ user: User }>) {
   return (
@@ -71,7 +72,7 @@ export default function Settings({
           <label>
             <span>Last name</span>
             <input
-              required
+              required={!user.google_account}
               name="last_name"
               maxLength={60}
               defaultValue={user.last_name}
@@ -192,13 +193,21 @@ export default function Settings({
         </section>
         <section>
           <h3>Security</h3>
-          <div className="spread">
-            <span>Password</span>
-            <button className="btn outline" onClick={() => setEdit("password")}>
-              Change password
-            </button>
-          </div>
+          {!user.google_account ? (
+            <div className="spread">
+              <span>Password</span>
+              <button
+                className="btn outline"
+                onClick={() => setEdit("password")}
+              >
+                Change password
+              </button>
+            </div>
+          ) : (
+            <small>Google manages your sign-in and password.</small>
+          )}
           {edit === "password" && form}
+          <DeleteAccount />
           <button className="link" onClick={logout}>
             Log out
           </button>

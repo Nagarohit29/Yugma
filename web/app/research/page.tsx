@@ -6,8 +6,8 @@ export default function Research() {
       <h1>How Yugma verifies an answer</h1>
       <p>
         A question becomes an English analytics request. Yugma retrieves
-        relevant columns, joins and examples. One path uses PostgreSQL, the
-        other uses Pandas. Both read the same Olist snapshot.
+        relevant columns, joins and examples. One path uses MySQL, the other
+        uses Pandas. Both read the same Olist snapshot.
       </p>
       <h2>What agreement means</h2>
       <p>

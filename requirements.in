@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-psycopg[binary]
+PyMySQL[rsa]
 argon2-cffi
 PyJWT
 email-validator

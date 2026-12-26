@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useRef, type FormEvent } from "react";
 import { api, languages } from "../client";
 import { Brand } from "../brand";
 const titles: Record<string, string[]> = {
@@ -17,32 +17,55 @@ const titles: Record<string, string[]> = {
   ],
   reset: ["Reset password", "Choose a new password.", "Save password"],
 };
-export default function Access({ mode }: Readonly<{ mode: string }>) {
+export default function Access({
+  mode,
+  initialNote,
+}: Readonly<{ mode: string; initialNote: string }>) {
   const [options, setOptions] = useState({ google: false, mail: false });
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(initialNote);
   const [busy, setBusy] = useState(false);
+  const resetToken = useRef("");
   useEffect(() => {
+    if (mode === "reset" && location.hash) {
+      resetToken.current = location.hash.slice(1);
+      window.history.replaceState(null, "", location.pathname);
+    }
     api<typeof options>("options")
       .then(setOptions)
       .catch(() => setNote("Service unavailable."));
-  }, []);
+  }, [mode]);
   const signup = mode === "signup",
     login = mode === "login";
   const [title, description, action] = titles[mode];
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || (mode === "forgot" && !options.mail)) return;
     setBusy(true);
     setNote("");
     const form = new FormData(e.currentTarget);
     try {
+      if (mode === "reset") {
+        if (!resetToken.current)
+          throw new Error(
+            "Open the link from your reset email, or request a new link.",
+          );
+        if (form.get("confirm") !== form.get("password"))
+          throw new Error("The passwords do not match.");
+        form.delete("confirm");
+      }
       await api(mode, {
         ...Object.fromEntries(form),
         ...(signup ? { accepted: form.has("accepted") } : {}),
-        ...(mode === "reset" ? { token: location.hash.slice(1) } : {}),
+        ...(mode === "reset" ? { token: resetToken.current } : {}),
       });
       if (mode === "forgot")
-        setNote("If your account exists, check your email for a reset link.");
-      else window.location.replace(mode === "reset" ? "/login" : "/app");
+        setNote(
+          "If this address has a password account, check your inbox for a link. It expires in 15 minutes.",
+        );
+      else
+        window.location.replace(
+          mode === "reset" ? "/login?reset=done" : "/app",
+        );
     } catch (err) {
       setNote((err as Error).message);
     } finally {
@@ -110,6 +133,19 @@ export default function Access({ mode }: Readonly<{ mode: string }>) {
               />
             </label>
           )}
+          {mode === "reset" && (
+            <label>
+              Confirm password
+              <input
+                type="password"
+                name="confirm"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                maxLength={128}
+              />
+            </label>
+          )}
           {signup && (
             <label>
               <span>Preferred language</span>
@@ -138,6 +174,7 @@ export default function Access({ mode }: Readonly<{ mode: string }>) {
             </span>
           </label>
         )}
+        {mode === "reset" && <Link href="/forgot">Request a new link</Link>}
         {note && <output className="note">{note}</output>}
         {mode === "forgot" && !options.mail ? (
           <p>
@@ -153,14 +190,21 @@ export default function Access({ mode }: Readonly<{ mode: string }>) {
             {busy ? "Please wait…" : action}
           </button>
         )}
-        {login && (
+        {(login || (signup && options.google)) && (
           <>
             <div className="divider">or</div>
             <button
               type="button"
               className="btn outline"
               disabled={!options.google}
-              onClick={() => window.location.replace("/api/google")}
+              onClick={(e) => {
+                const terms =
+                  e.currentTarget.form?.querySelector<HTMLInputElement>(
+                    "input[name=accepted]",
+                  );
+                if (terms && !terms.reportValidity()) return;
+                window.location.replace("/api/google");
+              }}
             >
               Continue with Google
             </button>
