@@ -1,0 +1,208 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const origin = "http://localhost:3000";
+const productQuestion = "Top 5 products in 2018";
+const verified = "Verified — both paths agree";
+const button = (scope, name) =>
+  scope.getByRole("button", { name, exact: true });
+
+async function signUp(page, email, password) {
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Get started free" }).click();
+  await page.getByLabel("First name").fill("Test");
+  await page.getByLabel("Last name").fill("User");
+  await page.getByLabel("Work email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("checkbox").check();
+  await button(page, "Create account").click();
+  await page.waitForURL(origin + "/app");
+}
+
+async function checkAnswer(page) {
+  const main = page.getByRole("main");
+  await button(main, productQuestion).click();
+  await main.getByText(verified).waitFor();
+  const product = main.getByRole("article").first();
+  assert.match(await product.innerText(), /R\$ [\d,.]+ in item revenue/);
+  await button(product, "Data").click();
+  await product.getByRole("columnheader", { name: "Revenue" }).waitFor();
+  await button(product, "Chart").click();
+  await button(product, "Pandas path").click();
+  await product.getByText(/df\.groupby/).waitFor();
+  await button(product, "Flag this answer").click();
+  await button(product, "Remove flag").waitFor();
+  await main
+    .getByRole("textbox", { name: "Question" })
+    .fill("What about 2017?");
+  await button(main, "Send question").click();
+  await main.getByText(verified).nth(1).waitFor();
+  await page.reload();
+  await main.getByText(verified).nth(1).waitFor();
+  await button(product, "Remove flag").waitFor();
+  await button(page, "+ New query").click();
+  await main
+    .getByRole("textbox", { name: "Question" })
+    .fill("What was our highest selling product yesterday?");
+  await button(main, "Send question").click();
+  await main.getByLabel("Sales date").fill("2018-01-15");
+  await button(main, "Compare products").click();
+  await main.getByText(verified).waitFor();
+  assert.equal(await main.getByRole("article").count(), 2);
+}
+
+async function checkSettings(page) {
+  await button(page, "Dashboard").click();
+  await button(page.getByRole("main"), productQuestion).click();
+  await page.getByText(verified).nth(1).waitFor();
+  await page.goBack();
+  await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  await button(page, "Settings").click();
+  await page.getByLabel(/Appearance/).selectOption("Dark");
+  await page.getByText("Saved", { exact: true }).waitFor();
+  await page.getByRole("switch").click();
+  await page.getByRole("switch", { checked: false }).waitFor();
+  await button(page, "Log out").click();
+  await page.waitForURL(origin + "/login");
+}
+
+async function mobileSignIn(page, email, password) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await button(page, "Log in").click();
+  await button(page, "Open menu").click();
+  await button(page, "Dashboard").click();
+  await button(page.getByRole("main"), productQuestion).click();
+  await page.getByText(verified).nth(1).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Show generated code" }).count(),
+    2,
+  );
+  await page.locator(".workspace.dark").waitFor();
+  assert.equal(
+    await page
+      .getByRole("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    true,
+  );
+}
+
+async function chatControls(page) {
+  await button(page, "Open menu").click();
+  const options = (name) => button(page, "Options for " + name);
+  await options(productQuestion).click();
+  await button(page, "Rename").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Chat name").fill("Product report");
+  await button(dialog, "Rename chat").click();
+  await options("Product report").click();
+  await button(page, "Pin").click();
+  await page.locator(".recent [aria-label=Pinned]").waitFor();
+  await page.reload();
+  await button(page, "Open menu").click();
+  assert.equal(
+    await page.locator(".chat-row").first().innerText(),
+    "Product report",
+  );
+  await options("Product report").click();
+  await button(page, "Unpin").click();
+  await page
+    .locator(".recent [aria-label=Pinned]")
+    .waitFor({ state: "detached" });
+  await options("Product report").click();
+  await button(page, "Delete").click();
+  await button(dialog, "Cancel").click();
+  await options("Product report").click();
+  await button(page, "Delete").click();
+  await button(dialog, "Delete chat").click();
+  await page
+    .getByRole("heading", { name: "What would you like to know?" })
+    .waitFor();
+  await button(page, "Open menu").click();
+  await options("Product report").waitFor({ state: "detached" });
+  await button(page, "Settings").click();
+}
+
+async function removeAccount(page) {
+  await button(page, "Delete account").click();
+  const dialog = page.getByRole("dialog");
+  const confirm = button(dialog, "Delete account");
+  await dialog.getByRole("textbox").fill("delete");
+  assert.equal(await confirm.isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await button(page, "Delete account").click();
+  assert.equal(await dialog.getByRole("textbox").inputValue(), "");
+  await dialog.getByRole("textbox").fill("DELETE");
+  await confirm.click();
+  await page.waitForURL(origin + "/");
+  await page.goto(origin + "/app");
+  await page.waitForURL(origin + "/login");
+}
+
+test("Google sign-in shows the local logo and respects signup consent", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route(origin + "/api/options", (route) =>
+    route.fulfill({ json: { google: true, mail: true } }),
+  );
+  await page.route(origin + "/api/google", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: "Google sign-in started",
+    }),
+  );
+  for (const [path, width] of [
+    ["login", 1280],
+    ["signup", 360],
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(origin + "/" + path);
+    const google = button(page, "Continue with Google");
+    const loaded = await google.evaluate(async (el) => {
+      const background = getComputedStyle(el, "::before").backgroundImage;
+      const logo = new Image();
+      logo.src = background.slice(5, -2);
+      await logo.decode();
+      return (
+        new URL(logo.src).origin === location.origin && logo.naturalWidth > 0
+      );
+    });
+    assert.ok(loaded);
+    if (path === "signup") {
+      await google.click();
+      const terms = page.getByRole("checkbox");
+      assert.ok(await terms.evaluate((el) => el === document.activeElement));
+      await terms.check();
+    }
+    await google.click();
+    await page.waitForURL(origin + "/api/google");
+  }
+});
+
+test(
+  "Account, verified sales, date correction, private history and mobile preferences",
+  { timeout: 120000 },
+  async (t) => {
+    const browser = await chromium.launch({
+      channel: "chrome",
+      headless: true,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const email = randomUUID() + "@example.org";
+    const password = randomBytes(24).toString("base64url");
+    await signUp(page, email, password);
+    await checkAnswer(page);
+    await checkSettings(page);
+    await mobileSignIn(page, email, password);
+    await chatControls(page);
+    await removeAccount(page);
+    assert.deepEqual(errors, []);
+  },
+);

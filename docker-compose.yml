@@ -1,0 +1,103 @@
+x-python: &python
+  build: .
+  image: yugma-backend:local
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 100
+  mem_limit: 1g
+
+services:
+  mysql:
+    image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing}
+    networks: [database]
+    volumes: [mysqldata:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+  init:
+    <<: *python
+    command: python -m data.scripts.load_data
+    networks: [database]
+    depends_on:
+      mysql: {condition: service_healthy}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing}
+      ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?missing}
+      APP_PASSWORD: ${APP_PASSWORD:?missing}
+      SAMPLE_DATA: ${SAMPLE_DATA:-false}
+    volumes: ["./data/raw:/srv/data/raw:ro"]
+  mcp:
+    <<: *python
+    command: uvicorn mcp_server.server:app --host 0.0.0.0 --port 8001 --no-access-log
+    networks: [database, tools]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8001),2).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?missing}
+      DATASET: ${DATASET:-clean}
+      MCP_SECRET: ${MCP_SECRET:?missing}
+      QUERY_TIMEOUT_MS: ${QUERY_TIMEOUT_MS:-8000}
+      MAX_ROWS: ${MAX_ROWS:-100}
+  api:
+    <<: *python
+    networks: [database, tools, frontend]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      mcp: {condition: service_healthy}
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?missing}
+      JWT_SECRET: ${JWT_SECRET:?missing}
+      MCP_SECRET: ${MCP_SECRET}
+      MCP_URL: http://mcp:8001/mcp
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+      FRONTIER_MODEL: ${FRONTIER_MODEL:-}
+      FRONTIER_KEY: ${FRONTIER_KEY:-}
+      INPUT_USD_PER_MILLION: ${INPUT_USD_PER_MILLION:-0}
+      OUTPUT_USD_PER_MILLION: ${OUTPUT_USD_PER_MILLION:-0}
+      MAX_REPAIRS: ${MAX_REPAIRS:-2}
+      NUMERIC_TOLERANCE: ${NUMERIC_TOLERANCE:-0.005}
+      TRACE_API_KEY: ${TRACE_API_KEY:-}
+      TRACE_PROJECT: ${TRACE_PROJECT:-yugma}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+  web:
+    build: web
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [frontend]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      API_ORIGIN: http://api:8000
+volumes:
+  mysqldata:
+networks:
+  database: {internal: true}
+  tools: {internal: true}
+  frontend: {}

@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    name: Lint, tests and Docker integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --only-binary :all: --require-hashes -r requirements-dev.txt
+          npm ci --ignore-scripts --prefix web --no-audit
+      - name: Lint
+        run: |
+          ruff check app data mcp_server scripts tests
+          ruff format --check app data mcp_server scripts tests
+          npm run lint --prefix web
+      - name: Unit and safety contracts
+        run: python -m pytest -q --cov --cov-report=xml
+      - name: Build and exercise disposable services
+        env:
+          SAMPLE_DATA: 'true'
+        run: |
+          source scripts/ci-env.sh
+          trap 'docker compose down -v' EXIT
+          docker compose build api web
+          docker compose up -d --no-build
+          curl --retry 20 --retry-all-errors --retry-delay 3 -fsS http://localhost:3000/api/health
+          python -m tests.smoke
+          docker compose run -T --rm --no-deps -v "$PWD/tests:/srv/tests:ro" api python -m tests.accounts
+          npm run test:browser --prefix web
+  cloud-quality:
+    name: SonarQube Cloud grades and duplication
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the automatic analysis for this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/quality.py
