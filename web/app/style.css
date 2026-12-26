@@ -342,6 +342,19 @@ a:focus-visible {
 .access > p {
   font-size: 14px;
 }
+.access .google-signin {
+  gap: 10px;
+  padding: 12px;
+  border-color: #747775;
+  color: #1f1f1f;
+  font: 500 14px/20px "Google Sans", "Inter Variable", sans-serif;
+}
+.google-signin::before {
+  content: "";
+  flex: 0 0 20px;
+  height: 20px;
+  background: url("./google-g.png") center / contain no-repeat;
+}
 .fields {
   gap: 14px;
 }

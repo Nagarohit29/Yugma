@@ -142,6 +142,47 @@ async function removeAccount(page) {
   await page.waitForURL(origin + "/login");
 }
 
+test("Google sign-in shows the local logo and respects signup consent", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route(origin + "/api/options", (route) =>
+    route.fulfill({ json: { google: true, mail: true } }),
+  );
+  await page.route(origin + "/api/google", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: "Google sign-in started",
+    }),
+  );
+  for (const [path, width] of [
+    ["login", 1280],
+    ["signup", 360],
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(origin + "/" + path);
+    const google = button(page, "Continue with Google");
+    const loaded = await google.evaluate(async (el) => {
+      const background = getComputedStyle(el, "::before").backgroundImage;
+      const logo = new Image();
+      logo.src = background.slice(5, -2);
+      await logo.decode();
+      return (
+        new URL(logo.src).origin === location.origin && logo.naturalWidth > 0
+      );
+    });
+    assert.ok(loaded);
+    if (path === "signup") {
+      await google.click();
+      const terms = page.getByRole("checkbox");
+      assert.ok(await terms.evaluate((el) => el === document.activeElement));
+      await terms.check();
+    }
+    await google.click();
+    await page.waitForURL(origin + "/api/google");
+  }
+});
+
 test(
   "Account, verified sales, date correction, private history and mobile preferences",
   { timeout: 120000 },

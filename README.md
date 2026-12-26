@@ -46,14 +46,28 @@ DATASET selects clean or corrupt. MAX_REPAIRS defaults to 2 and is capped at 3. 
 
 ### Google sign-in and password reset
 
-Create a Google OAuth web application with the exact redirect URI `http://localhost:3000/api/google/callback`. If the app is in testing, add the intended test users. Keep the downloaded JSON outside the repository. On Windows, use the following commands separately as each provider becomes available.
+**Google sign-in.** The [login](http://localhost:3000/login) and [signup](http://localhost:3000/signup) pages share the **Continue with Google** button. It displays Google's [official multicolor G](https://developers.google.com/identity/branding-guidelines) from a local asset. Signup requires accepting the terms before continuing to Google.
+
+Create a [Google OAuth web client](https://console.cloud.google.com/auth/clients) with the exact redirect URI `http://localhost:3000/api/google/callback`. If the app is in testing, add the intended test users. Keep the downloaded JSON outside the repository. With Yugma running, open PowerShell 7 in the project folder and run the following command using your downloaded file.
 
 ```powershell
 ./scripts/configure.ps1 -GoogleClientFile "C:\path\to\client.json"
-./scripts/configure.ps1 -Smtp
 ```
 
-The SMTP prompt expects a host that supports implicit TLS on port 465, a username, a verified sender address and an app password. Each command encrypts settings with Windows DPAPI and restarts the API. The displayed flags show configuration presence. Verify delivery and Google consent with a real account after configuration. Reset links expire after 15 minutes, work once and end existing sessions. Google accounts use the verified Google subject and cannot replace a password account by matching its email. Production uses the HTTPS public origin and a corresponding exact Google callback URL.
+**Reset emails through Gmail.** Configure the sender in the Google Account that owns the mailbox. Google Cloud OAuth clients handle sign-in separately.
+
+1. Select the sender account and enable [2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification).
+2. Open [App Passwords](https://myaccount.google.com/apppasswords) for that same account. If Google asks you to verify your identity with a six-digit Authenticator code, enter it on Google's sign-in page only.
+3. On the App Passwords page, name the app `Yugma`, click **Create** and copy the 16-character app password. The spaces between groups are fine. If the option is missing, see [Google's eligibility guidance](https://support.google.com/accounts/answer/185833).
+4. Replace the example sender below with your Gmail address. Enter the app password only at the hidden prompt. Keep passwords out of commands, chat and source control.
+
+```powershell
+./scripts/configure.ps1 -GmailAddress "your-sender@gmail.com"
+```
+
+The command uses [Gmail SMTP](https://developers.google.com/workspace/gmail/imap/imap-smtp) at `smtp.gmail.com` with implicit TLS on port 465. It checks the login without sending a message. For another provider, run `./scripts/configure.ps1 -Smtp` and enter the host, username, verified sender and app password for a server supporting implicit TLS on port 465.
+
+Each command encrypts settings with Windows DPAPI and restarts the API. [Configuration flags](http://localhost:3000/api/options) show which credentials are present. Test [Google sign-in](http://localhost:3000/login) with a Google address that has no existing password account. Yugma uses the verified Google subject and does not link accounts by email. Test [Forgot password](http://localhost:3000/forgot) with an existing email-and-password account. Open the newest email on this PC within 15 minutes. A successful reset invalidates the link and ends existing sessions. Production uses the HTTPS public origin and a corresponding exact Google callback URL.
 
 ## Verification
 

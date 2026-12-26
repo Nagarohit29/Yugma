@@ -195,7 +195,7 @@ export default function Access({
             <div className="divider">or</div>
             <button
               type="button"
-              className="btn outline"
+              className="btn outline google-signin"
               disabled={!options.google}
               onClick={(e) => {
                 const terms =
