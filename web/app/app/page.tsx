@@ -1,5 +1,11 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   Settings as Gear,
@@ -10,7 +16,8 @@ import {
   X,
 } from "lucide-react";
 import { Brand } from "../brand";
-import { api, type User, type Overview, type Entry } from "../client";
+import { api, type User, type Overview } from "../client";
+import { useConversation } from "./use-conversation";
 import Answer from "./answer";
 import Settings, { Avatar } from "./settings";
 
@@ -63,7 +70,7 @@ function Dashboard({
                 <td>
                   <button onClick={() => open(h.id)}>{h.question}</button>
                 </td>
-                <td>{h.language}</td>
+                <td>{h.language === "Match" ? "Auto" : h.language}</td>
                 <td>
                   <span className={"pill " + h.status}>{h.status}</span>
                   {h.flagged ? " ⚑" : ""}
@@ -89,52 +96,56 @@ function Dashboard({
 export default function Workspace() {
   const [user, setUser] = useState<User>();
   const [data, setData] = useState<Overview>();
-  const [page, setPage] = useState("Chat");
   const [menu, setMenu] = useState(false);
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState("");
-  const [error, setError] = useState("");
   const [dark, setDark] = useState(false);
-  const thread = useRef("");
   const upload = useRef<HTMLInputElement>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-  function load() {
+  const [loadError, setLoadError] = useState("");
+  const load = useCallback(() => {
     api<Overview>("history")
-      .then(setData)
-      .catch((e) => setError(e.message));
-  }
+      .then((overview) => {
+        setData(overview);
+        setLoadError("");
+      })
+      .catch((e) => setLoadError(e.message));
+  }, []);
+  const {
+    page,
+    entries,
+    draft,
+    setDraft,
+    active,
+    pending,
+    restoring,
+    busy,
+    error,
+    setError,
+    navigate,
+    target,
+    ask,
+  } = useConversation(load);
   useEffect(() => {
     api<User>("me")
       .then(setUser)
       .catch((e) => setError(e.message));
     load();
-    thread.current = crypto.randomUUID();
-    const sync = () =>
-      setPage(
-        ["Dashboard", "Settings"].includes(location.hash.slice(1))
-          ? location.hash.slice(1)
-          : "Chat",
-      );
     const media = matchMedia("(prefers-color-scheme:dark)");
     const appearance = () => setDark(media.matches);
-    sync();
     appearance();
-    window.addEventListener("popstate", sync);
     media.addEventListener("change", appearance);
     return () => {
-      window.removeEventListener("popstate", sync);
       media.removeEventListener("change", appearance);
     };
-  }, []);
-  useEffect(() => {
-    bottom.current?.previousElementSibling?.scrollIntoView({ block: "start" });
-  }, [entries, pending, page]);
+  }, [load, setError]);
   if (!user || !data)
     return (
       <main className="auth">
         <Brand />
-        <output>{error || "Opening your workspace…"}</output>
+        <output>{loadError || error || "Opening your workspace…"}</output>
+        {(loadError || error) && (
+          <button className="link" onClick={() => location.reload()}>
+            Retry
+          </button>
+        )}
       </main>
     );
   const night =
@@ -143,65 +154,29 @@ export default function Workspace() {
     const u = await api<User>("me", { ...user, ...patch }, "PATCH");
     setUser(u);
   };
-  function go(name: string) {
-    setPage(name);
-    window.history.pushState(null, "", "#" + name);
+  function go(name: string, id?: string) {
+    navigate(name, id);
     setMenu(false);
-    setError("");
   }
-  function fresh() {
-    go("Chat");
-    thread.current = crypto.randomUUID();
-    setEntries([]);
-    setDraft("");
-  }
-  async function open(id: string) {
-    go("Chat");
-    setDraft("");
-    try {
-      const entry = await api<Entry>("history/" + id);
-      thread.current = entry.thread_id;
-      setEntries([entry]);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-  async function ask(question: string) {
-    if (!question.trim() || pending) return;
-    setPending(question);
-    setDraft("");
-    setError("");
-    try {
-      const entry = await api<Entry>("query", {
-        question,
-        thread_id: thread.current,
-      });
-      setEntries((previous) => [...previous, entry]);
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-      setDraft(question);
-    } finally {
-      setPending("");
-    }
+  function open(id: string) {
+    go("Chat", id);
   }
   async function attach(file?: File) {
     if (!file) return;
-    if (file.size > 2048 || !file.name.endsWith(".txt")) {
+    if (file.size > 2048 || !file.name.toLowerCase().endsWith(".txt")) {
       setError(
         "Choose a text file containing a question of up to 500 characters.",
       );
       return;
     }
     const text = (await file.text()).trim();
-    if (text.length > 500) {
-      setError("Question exceeds 500 characters.");
+    if (text.length < 2 || text.length > 500) {
+      setError("Choose a question between 2 and 500 characters.");
       return;
     }
     setDraft(text);
     setError("");
   }
-  const last = entries.at(-1)?.id;
   return (
     <div className={"workspace " + (night ? "dark" : "")}>
       <div className="mobile">
@@ -228,7 +203,7 @@ export default function Workspace() {
             <X />
           </button>
         </div>
-        <button className="btn" disabled={!!pending} onClick={fresh}>
+        <button className="btn" disabled={busy} onClick={() => open("")}>
           + New query
         </button>
         <div className="links">
@@ -247,10 +222,10 @@ export default function Workspace() {
             <h4>Recent</h4>
             {data.history.slice(0, 7).map((h) => (
               <button
-                disabled={!!pending}
+                disabled={busy}
                 title={h.question}
                 key={h.id}
-                className={page === "Chat" && last === h.id ? "active" : ""}
+                className={page === "Chat" && active === h.id ? "active" : ""}
                 onClick={() => open(h.id)}
               >
                 {h.question}
@@ -298,13 +273,13 @@ export default function Workspace() {
           </header>
           <div className="scroll">
             <div className="conversation">
-              {!entries.length && !pending && (
+              {!entries.length && !busy && !error && (
                 <section className="intro">
                   <h1>What would you like to know?</h1>
                   <p>
                     {data.frontier
                       ? "Ask about the 2016–2018 Olist snapshot."
-                      : "Local mode · Try a supported question about the 2016–2018 Olist snapshot."}
+                      : "Choose a question or ask in English about Olist sales from 2016 to 2018."}
                   </p>
                   <div>
                     {data.starters.map((q) => (
@@ -319,20 +294,32 @@ export default function Workspace() {
                   </div>
                 </section>
               )}
+              {restoring && <output>Restoring conversation…</output>}
               {entries.map((entry) => (
-                <div className="turn" key={entry.id}>
+                <div
+                  className="turn"
+                  key={entry.id}
+                  ref={!pending && active === entry.id ? target : undefined}
+                >
                   <div className="bubble">{entry.question}</div>
-                  <Answer entry={entry} show={user.show_code} reload={load} />
+                  <Answer
+                    entry={entry}
+                    show={user.show_code}
+                    reload={load}
+                    ask={ask}
+                    busy={busy}
+                  />
                 </div>
               ))}
               {pending && (
-                <div className="turn">
+                <div className="turn" ref={target}>
                   <div className="bubble">{pending}</div>
                   <output>Checking SQL and Pandas…</output>
                 </div>
               )}
-              {error && <span role="alert">{error}</span>}
-              <div ref={bottom} />
+              {(error || loadError) && (
+                <span role="alert">{error || loadError}</span>
+              )}
             </div>
           </div>
           <form
@@ -358,6 +345,7 @@ export default function Workspace() {
               <button
                 type="button"
                 aria-label="Attach a question from a text file"
+                disabled={busy}
                 title="Attach question (.txt)"
                 onClick={() => upload.current?.click()}
               >
@@ -369,6 +357,7 @@ export default function Workspace() {
                 minLength={2}
                 maxLength={500}
                 aria-label="Question"
+                disabled={busy}
                 placeholder="Ask a question about your business data…"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -377,7 +366,7 @@ export default function Workspace() {
                 className="btn"
                 type="submit"
                 aria-label="Send question"
-                disabled={!!pending}
+                disabled={busy || draft.trim().length < 2}
               >
                 <ArrowRight size={19} />
               </button>

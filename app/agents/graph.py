@@ -78,6 +78,8 @@ def verify(state, tolerance):
                 "question": left["part"],
                 "measure": left["plan"].measure,
                 "group": left["plan"].group,
+                "period": left["plan"].period,
+                "order_status": left["plan"].status,
                 "sql": rows,
                 "python": other,
                 "sql_code": left["code"],
@@ -240,9 +242,11 @@ async def run(question, language, previous, call, auto=(), frontier=None, retrie
         return {
             "status": "Clarification",
             "explanation": str(exc),
+            "choices": exc.choices,
+            "calendar": exc.calendar,
             "parts": [],
             "usage": frontier.metrics,
-            "language": language,
+            "language": "English" if language == "Match" else language,
             "resolved": "",
         }, None
     result = state["result"]

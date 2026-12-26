@@ -1,8 +1,12 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { Brand } from "./brand";
 
 const repo = "https://github.com/Nagarohit29/Yugma";
-export default function Home() {
+export default async function Home() {
+  const jar = await cookies();
+  const signedIn = jar.has("yugma") || jar.has("__Host-yugma");
+  const start = signedIn ? "/app" : "/signup";
   return (
     <div className="marketing">
       <nav>
@@ -14,9 +18,9 @@ export default function Home() {
           <Link className="desktop" href="/research">
             Research
           </Link>
-          <Link href="/login">Log in</Link>
-          <Link className="btn" href="/signup">
-            Sign up
+          {!signedIn && <Link href="/login">Log in</Link>}
+          <Link className="btn" href={start}>
+            {signedIn ? "Open workspace" : "Sign up"}
           </Link>
         </div>
       </nav>
@@ -30,8 +34,8 @@ export default function Home() {
             results when they disagree.
           </p>
           <div className="actions">
-            <Link className="btn orange" href="/signup">
-              Get started free
+            <Link className="btn orange" href={start}>
+              {signedIn ? "Ask a question" : "Get started free"}
             </Link>
             <a className="btn outline" href="#how">
               See how it works
@@ -102,8 +106,8 @@ export default function Home() {
         </section>
         <section className="cta">
           <h2>See your data answer back — twice-checked.</h2>
-          <Link className="btn outline" href="/signup">
-            Create your free account
+          <Link className="btn outline" href={start}>
+            {signedIn ? "Open workspace" : "Create your free account"}
           </Link>
         </section>
       </main>
@@ -112,7 +116,9 @@ export default function Home() {
         <div>
           <Link href="/research">Research</Link>
           <a href={repo}>GitHub</a>
-          <Link href="/login">Log in</Link>
+          <Link href={signedIn ? "/app" : "/login"}>
+            {signedIn ? "Workspace" : "Log in"}
+          </Link>
         </div>
       </footer>
     </div>

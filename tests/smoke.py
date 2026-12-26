@@ -54,6 +54,13 @@ def main():
         prefs = {**a.get("me").json(), "theme": "Dark", "language": "Tamil"}
         assert a.patch("me", json=prefs).json()["theme"] == "Dark"
         assert ask("What about 2018?")["result"]["language"] == "Tamil"
+        turns = a.get(path + "/thread").json()
+        assert [turn["question"] for turn in turns] == ["How many orders?", "What about 2018?"]
+        assert turns[0]["flagged"]
+        assert b.get(path + "/thread").status_code == 404
+        sales = ask("Top 5 products on 2018-01-15")["result"]
+        assert sales["status"] == "Verified" and sales["parts"][0]["sql"][0]["revenue"] > 0
+        assert ask("Revenue by state in Q1 2018")["result"]["status"] == "Verified"
         assert ask("Revenue in 2018 vs 2017")["result"]["difference"]
         assert ask("yesterday")["result"]["status"] == "Clarification"
         assert a.post("logout", json={}).is_success and a.get("me").status_code == 401
@@ -70,6 +77,8 @@ def main():
         with ThreadPoolExecutor(max_workers=5) as pool:
             statuses = list(pool.map(request, range(14)))
         assert 429 in statuses and set(statuses) == {200, 429}, statuses
+        assert b.get(path + "/thread").status_code == 404
+        assert len(a.get(path + "/thread").json()) == 7
     print("Account, history, RLS, query, settings, session and token bucket checks passed.")
 
 

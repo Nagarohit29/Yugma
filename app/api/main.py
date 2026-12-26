@@ -103,6 +103,23 @@ def flag(entry: UUID, user=Depends(current)):
         return row
 
 
+@app.get("/api/history/{entry}/thread", responses={404: {"description": "History entry not found"}})
+def conversation(entry: UUID, user=Depends(current)):
+    """Restore the selected answer with nearby context, scoped to its owner by RLS."""
+    with database(user["id"]) as db:
+        rows = db.execute(
+            """SELECT id,question,thread_id,result,flagged FROM (
+                   SELECT id,question,thread_id,result,flagged,created_at FROM history
+                   WHERE thread_id=(SELECT thread_id FROM history WHERE id=%s)
+                   ORDER BY (id=%s) DESC, created_at DESC, id LIMIT 100
+               ) recent ORDER BY created_at, id""",
+            (entry, entry),
+        ).fetchall()
+        if not rows:
+            raise HTTPException(404, "Query not found.")
+        return rows
+
+
 def remember(db, user, plan):
     if plan is None or plan in HOLDOUT:
         return

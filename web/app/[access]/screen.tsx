@@ -156,26 +156,16 @@ export default function Access({ mode }: Readonly<{ mode: string }>) {
         {login && (
           <>
             <div className="divider">or</div>
-            {options.google ? (
-              <button
-                type="button"
-                className="btn outline"
-                onClick={() => window.location.replace("/api/google")}
-              >
-                Continue with Google
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn outline"
-                onClick={() =>
-                  setNote(
-                    "Google sign-in needs OAuth configuration. Sign in with your email and password.",
-                  )
-                }
-              >
-                Continue with Google
-              </button>
+            <button
+              type="button"
+              className="btn outline"
+              disabled={!options.google}
+              onClick={() => window.location.replace("/api/google")}
+            >
+              Continue with Google
+            </button>
+            {!options.google && (
+              <small>Google sign-in is unavailable on this installation.</small>
             )}
           </>
         )}

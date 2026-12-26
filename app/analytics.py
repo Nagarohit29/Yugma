@@ -1,6 +1,7 @@
 """Bounded analytics language. Strings submitted to MCP must match a compiler output."""
 
 from dataclasses import asdict, dataclass
+from datetime import date, timedelta
 from functools import cache
 
 from app.catalog import SAMPLES
@@ -39,6 +40,15 @@ EDGES = [
     ("order_reviews", "orders", "order_id"),
 ]
 ITEMS = ("units", "revenue", "price", "freight")
+BASE_MEASURES = tuple(MEASURES)
+MEASURES.update(
+    {
+        "bestsellers": ("order_items", "order_id", "count", "best-selling products"),
+        "one_star": ("order_reviews", "order_id", "nunique", "orders with a one-star review"),
+    }
+)
+FIRST_SALE = date(2016, 9, 4)
+LAST_SALE = date(2018, 9, 3)
 
 
 @dataclass(frozen=True)
@@ -63,6 +73,12 @@ class Plan:
     def sources(self):
         source, value, _, _ = MEASURES[self.measure]
         columns = {source: {value}}
+        if self.measure == "bestsellers":
+            columns[source].add("price")
+        if self.measure == "one_star":
+            columns[source].add("review_score")
+            columns["orders"] = set()
+            columns["order_items"] = set()
         if self.measure == "late":
             columns[source].add("order_estimated_delivery_date")
         if self.group:
@@ -93,6 +109,14 @@ class Plan:
                 raise ValueError("Unsupported join")
         return joins
 
+    @property
+    def prefixes(self):
+        if "-Q" not in self.period:
+            return (self.period,)
+        year, quarter = self.period.split("-Q")
+        end = 3 * int(quarter)
+        return tuple(f"{year}-{m:02}" for m in range(end - 2, end + 1))
+
     def sql(self):
         source, value, op, _ = MEASURES[self.measure]
         _, joins = self.sources()
@@ -103,8 +127,12 @@ class Plan:
             "sum": f"SUM({expr})",
             "mean": f"AVG({expr}::numeric)",
         }[op]
+        if self.measure == "bestsellers":
+            aggregate += " AS value, SUM(order_items.price) AS revenue"
+        else:
+            aggregate += " AS value"
         if self.measure == "late":
-            aggregate = "AVG((orders.order_delivered_customer_date > orders.order_estimated_delivery_date)::int * 100)"
+            aggregate = "AVG((orders.order_delivered_customer_date > orders.order_estimated_delivery_date)::int * 100) AS value"
         group = ""
         if self.group:
             table, col = GROUPS[self.group]
@@ -112,22 +140,11 @@ class Plan:
             if col == "date":
                 group = f"LEFT(orders.date, {4 if self.group == 'year' else 7})"
         lines = [
-            f"SELECT {group + ' AS label, ' if group else ''}{aggregate} AS value",
+            f"SELECT {group + ' AS label, ' if group else ''}{aggregate}",
             f"FROM {source}",
         ]
         lines.extend(f"JOIN {b} ON {a}.{key} = {b}.{key}" for a, b, key in joins)
-        filters = []
-        if self.measure == "late":
-            filters.extend(
-                [
-                    "orders.order_delivered_customer_date IS NOT NULL",
-                    "orders.order_estimated_delivery_date IS NOT NULL",
-                ]
-            )
-        if self.period:
-            filters.append(f"orders.date LIKE '{self.period}%'")
-        if self.status:
-            filters.append(f"orders.order_status = '{self.status}'")
+        filters = self.filters()
         if group:
             filters.append(f"{group} IS NOT NULL")
         if filters:
@@ -136,6 +153,24 @@ class Plan:
             lines.extend(["GROUP BY 1", "ORDER BY value DESC NULLS LAST, 1 ASC", f"LIMIT {self.top}"])
         return "\n".join(lines)
 
+    def filters(self):
+        filters = []
+        if self.measure == "one_star":
+            filters.append("order_reviews.review_score = '1'")
+        if self.measure == "late":
+            filters.extend(
+                [
+                    "orders.order_delivered_customer_date IS NOT NULL",
+                    "orders.order_estimated_delivery_date IS NOT NULL",
+                ]
+            )
+        if self.period:
+            dates = [f"orders.date LIKE '{p}%'" for p in self.prefixes]
+            filters.append(dates[0] if len(dates) == 1 else "(" + " OR ".join(dates) + ")")
+        if self.status:
+            filters.append(f"orders.order_status = '{self.status}'")
+        return filters
+
     def python(self):
         source, value, op, _ = MEASURES[self.measure]
         _, joins = self.sources()
@@ -143,7 +178,10 @@ class Plan:
         for _, other, key in joins:
             lines.append(f"df = df.merge({other}, on='{key}', how='inner')")
         if self.period:
-            lines.append(f"df = df[df.date.str.startswith('{self.period}', na=False)]")
+            period = self.prefixes if len(self.prefixes) > 1 else self.period
+            lines.append(f"df = df[df.date.str.startswith({period!r}, na=False)]")
+        if self.measure == "one_star":
+            lines.append("df = df[df.review_score == '1']")
         if self.status:
             lines.append(f"df = df[df.order_status == '{self.status}']")
         if self.measure == "rating":
@@ -156,6 +194,16 @@ class Plan:
                 ]
             )
             value = "late"
+        if self.measure == "bestsellers":
+            lines.extend(
+                [
+                    "products = df.groupby('product_id', sort=True)",
+                    "units = products.order_id.count().sort_values(ascending=False, kind='stable')",
+                    f"result = units.head({self.top}).to_frame('value')",
+                    "result['revenue'] = products.price.sum(min_count=1)",
+                ]
+            )
+            return "\n".join(lines)
         args = "min_count=1" if op == "sum" else ""
         target = "df"
         if self.group:
@@ -184,6 +232,10 @@ class Plan:
 
 
 def dimensions(measure):
+    if measure == "one_star":
+        return ["category"]
+    if measure == "bestsellers":
+        return ["product"]
     keys = ["", "state", "city", "year", "month", "status"]
     if measure in ITEMS:
         keys += ["product", "category", "seller", "seller state"]
@@ -195,9 +247,9 @@ def dimensions(measure):
 
 
 @cache
-def plans():
+def base_plans():
     out = []
-    for metric in MEASURES:
+    for metric in BASE_MEASURES:
         for group in dimensions(metric):
             for n in [1, 5, 10] if group else [10]:
                 out.extend(Plan(metric, group, year, top=n) for year in ["", "2016", "2017", "2018"])
@@ -205,6 +257,25 @@ def plans():
                     Plan(metric, group, status=status, top=n) for status in SAMPLES["order_status"]
                 )
     return tuple(out)
+
+
+@cache
+def plans():
+    # Keep the review bank fixed while supporting date choices in the workspace.
+    extra = []
+    for year in ("", "2016", "2017", "2018"):
+        extra.append(Plan("one_star", "category", year, top=5))
+        extra.append(Plan("bestsellers", "product", year, top=5))
+    for offset in range((LAST_SALE - FIRST_SALE).days + 1):
+        day = FIRST_SALE + timedelta(days=offset)
+        extra.append(Plan("bestsellers", "product", day.isoformat(), top=5))
+    for year in range(2016, 2019):
+        for suffix in [*(f"{i:02}" for i in range(1, 13)), "Q1", "Q2", "Q3", "Q4"]:
+            period = f"{year}-{suffix}"
+            for metric in ("orders", "revenue", "late", "units"):
+                extra.extend(Plan(metric, group, period) for group in ("", "state"))
+            extra.append(Plan("bestsellers", "product", period, top=5))
+    return base_plans() + tuple(extra)
 
 
 @cache

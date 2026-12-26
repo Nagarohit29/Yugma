@@ -3,7 +3,7 @@
 import hashlib
 from functools import cache
 
-from app.analytics import Plan, plans
+from app.analytics import Plan, base_plans
 
 HOLDOUT = frozenset(
     {
@@ -36,7 +36,7 @@ def candidates():
     for tier in range(1, 5):
         pool = [
             p
-            for p in plans()
+            for p in base_plans()
             if difficulty(p) == tier
             and p not in HOLDOUT
             and (p.measure != "late" or p.status in ("", "delivered"))

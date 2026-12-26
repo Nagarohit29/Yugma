@@ -1,8 +1,9 @@
 """Offline, deliberately conservative vocabulary for running without a model."""
 
 import re
+from calendar import month_abbr, month_name
 
-from app.analytics import Plan, plans
+from app.analytics import FIRST_SALE, LAST_SALE, Plan, plans
 
 ALIASES = {
     "orders": [
@@ -33,18 +34,71 @@ def plan_suffix(plan):
 
 
 STARTERS = [
-    "How many orders?",
-    "Revenue by state in 2018",
+    "Top 5 products in 2018",
+    "Revenue by state, Q3",
+    "Late delivery %, Nov",
+    "Most 1-star categories",
     "Top 5 categories",
-    "Orders by month",
-    "Average rating by state",
     "Revenue in 2018 vs 2017",
 ]
 BY_NAME = {p.question.lower(): p for p in plans()}
+SUPPORTED = frozenset(plans())
+MONTHS = {name.lower(): i for names in (month_abbr, month_name) for i, name in enumerate(names) if i}
+PRODUCTS = r"(?:top (?:5 )?|highest[- ]selling |best[- ]selling )products?"
 
 
 class Clarify(ValueError):
-    pass
+    def __init__(self, message, choices=(), calendar=None):
+        super().__init__(message)
+        self.choices = choices
+        self.calendar = calendar
+
+
+def snapshot_choices(text):
+    if re.search(r"\b" + PRODUCTS + r" (?:today|yesterday)$", text.strip(" .?!"), re.IGNORECASE):
+        return Clarify(
+            "Olist has no live sales. Choose a historical day to compare the five best-selling products, or select a full year.",
+            ["Top 5 products in 2017", "Top 5 products in 2018"],
+            {"min": FIRST_SALE.isoformat(), "max": LAST_SALE.isoformat()},
+        )
+    return Clarify("Olist is a frozen 2016–2018 snapshot. Choose a year in that range.")
+
+
+def normalize_period(text):
+    match = re.fullmatch(r"(.+?)(?:, *| in | on )(q[1-4]|[a-z]{3,9})(?: (201[678]))?", text)
+    if not match:
+        return text
+    metric, token, year = match.groups()
+    if token in MONTHS:
+        suffix = f"{MONTHS[token]:02}"
+    elif re.fullmatch(r"q[1-4]", token):
+        suffix = token.upper()
+    else:
+        return text
+    if year:
+        return f"{metric} in {year}-{suffix}"
+    # Use only months with orders. The final quarter of available sales is partial.
+    years = ["2017"]
+    if suffix in ("10", "Q4"):
+        years.insert(0, "2016")
+    if suffix <= "08" or suffix in ("Q1", "Q2", "Q3"):
+        years.append("2018")
+    choices = [
+        f"{metric.capitalize()} in {suffix} {y}"
+        if suffix.startswith("Q")
+        else f"{metric.capitalize()} in {month_name[int(suffix)]} {y}"
+        for y in years
+    ]
+    raise Clarify("Choose a year for this period. The sales snapshot ends in September 2018.", choices)
+
+
+def ranked_plan(text):
+    metric, _, period = text.replace(" on ", " in ").partition(" in ")
+    if re.fullmatch(PRODUCTS, metric):
+        return Plan("bestsellers", "product", period, top=5)
+    if metric in ("most 1-star categories", "most one-star categories"):
+        return Plan("one_star", "category", period, top=5)
+    return None
 
 
 def local_plan(text):
@@ -53,6 +107,10 @@ def local_plan(text):
         return BY_NAME[text]
     text = re.sub(r"^(show me |what (was|is|were) (our |the )?)", "", text)
     text = re.sub(r" (did we have|were there|are there)$", "", text)
+    text = normalize_period(text)
+    ranked = ranked_plan(text)
+    if ranked in SUPPORTED:
+        return ranked
     popular = re.fullmatch(
         r"top (1 |5 |10 )?(products?|categories|sellers?|states?)(?: in (201[678]))?", text
     )
@@ -69,7 +127,7 @@ def local_plan(text):
         group_text, _, year = dimension.partition(" in ")
         group = group_text.removeprefix(" by ")
         plan = Plan(measure, group, year, status)
-        if plan in plans() and suffix == plan_suffix(plan):
+        if plan in SUPPORTED and suffix == plan_suffix(plan):
             return plan
     raise Clarify(
         "Try a supported measure such as revenue, orders, units sold or average rating, optionally by state, month or year."
@@ -82,7 +140,7 @@ def split_query(text):
         text,
         re.IGNORECASE,
     ):
-        raise Clarify("Olist is a frozen 2016–2018 snapshot. Choose a year in that range.")
+        raise snapshot_choices(text)
     text = text.strip(" .?!")
     match = re.fullmatch(
         r"(.+) in (201[678]) (?:vs\.?|versus|compared to) (201[678])", text, re.IGNORECASE
@@ -113,10 +171,15 @@ async def understand(text, previous, frontier):
         r"(?:what about |how about |and |that )?(?:in )?(201[678]|by [a-z ]+)[?.]?", text, re.IGNORECASE
     )
     if follow and previous:
-        base = re.sub(r" in 201[678]$", "", previous, flags=re.IGNORECASE)
-        part = follow.group(1)
+        base = previous.strip(" .?!")
+        part = follow.group(1).lower()
         if part.startswith("by "):
-            return re.sub(r" by [a-z ]+$", "", base, flags=re.IGNORECASE) + " " + part, "English"
+            metric, _, period = base.partition(" in ")
+            return metric.partition(" by ")[0] + " " + part + (
+                " in " + period if period else ""
+            ), "English"
+        if re.search(r"\b201[678]$", base):
+            return base[:-4] + part, "English"
         return base + " in " + part, "English"
     return text, "English"
 

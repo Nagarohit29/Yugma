@@ -12,7 +12,15 @@ python scripts/dataset.py
 ./scripts/local.ps1 up -d --no-build
 ```
 
-Open [Yugma](http://localhost:3000), create a local account and try **Revenue by state in 2018**, followed by **What about 2017?**. The dashboard and settings are in the sidebar. Stop services with `./scripts/local.ps1 down`. On other platforms export independent random 64-character hex values for POSTGRES_PASSWORD, ANALYTICS_PASSWORD, APP_PASSWORD, JWT_SECRET and MCP_SECRET, then use `docker compose` in place of the PowerShell wrapper. Keep these values in a secret manager. Use a separate Compose project with SAMPLE_DATA=true for synthetic fixtures.
+Open [Yugma](http://localhost:3000) and create a local account. After the initial build, double-click `Start-Yugma.cmd` on Windows to start Docker Desktop and reopen the app. Stop services with `./scripts/local.ps1 down`. On other platforms export independent random 64-character hex values for POSTGRES_PASSWORD, ANALYTICS_PASSWORD, APP_PASSWORD, JWT_SECRET and MCP_SECRET, then use `docker compose` in place of the PowerShell wrapper. Keep these values in a secret manager. Use a separate Compose project with SAMPLE_DATA=true for synthetic fixtures.
+
+## Try the workspace
+
+1. Select **Top 5 products in 2018**. Switch between Chart and Data to see full anonymized product IDs, units and item revenue. Try **What about 2017?** in the same conversation.
+2. Ask **Top product yesterday?** and pick a historical sales date. The picker starts on November 24, 2017 as an example. Sales span September 4, 2016 through September 3, 2018, with gaps.
+3. Try **Revenue by state, Q3** or **Late delivery %, Nov** and choose a year. Periods filter by purchase date. **Most 1-star categories** counts distinct orders with a one-star review in each category. An order may belong to multiple categories.
+4. Inspect SQL and Pandas, copy the answer or flag it. Open Dashboard and select a question to restore the conversation. The selected answer and up to 99 other recent turns are available on refresh. Follow-ups use the most recent verified question in that thread in the current login session.
+5. In Settings, edit your profile, choose a theme, change your password or hide generated code by default. The file button in chat loads a question from a small local text file.
 
 ## How it works
 
@@ -38,6 +46,8 @@ npm ci --prefix web
 npm run lint --prefix web
 npm run build --prefix web
 ```
+
+With the disposable stack running and Chrome installed, run `npm run test:browser --prefix web` to exercise the desktop and mobile flows. CI runs the same browser test after its API checks.
 
 Run `python -m tests.smoke` only against an isolated test deployment. It creates temporary test accounts. Run `docker compose run --rm --no-deps mcp python -m data.scripts.check_bank` with the configured database to exercise the generated pairs. CI builds both images, uses a synthetic database and checks the API. Pull requests and main pushes check the [SonarQube Cloud project](https://sonarcloud.io/dashboard?id=Nagarohit29_Yugma) for A grades in reliability, maintainability and security and duplication strictly below 1.3%.
 

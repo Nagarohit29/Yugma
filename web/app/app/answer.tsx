@@ -1,47 +1,56 @@
 "use client";
 import { useState } from "react";
-import { Check, TriangleAlert } from "lucide-react";
-import { api, type Entry, type Part, type Row } from "../client";
+import { Check, Copy, Flag, TriangleAlert } from "lucide-react";
+import { api, type Entry, type Part } from "../client";
+import Results, { resultText, summary, value } from "./results";
 
-function value(v: number | null, measure: string) {
-  if (v === null) return "No data";
-  const money = ["price", "revenue", "freight", "payments"].includes(measure);
+type Controls = Readonly<{ ask: (question: string) => void; busy: boolean }>;
+
+function Choices({
+  result,
+  ask,
+  busy,
+}: Controls & Readonly<{ result: Entry["result"] }>) {
+  const { calendar, choices } = result;
+  if (!choices?.length) return null;
   return (
-    (money ? "R$ " : "") +
-    v.toLocaleString("en-US", {
-      minimumFractionDigits: money ? 2 : 0,
-      maximumFractionDigits: 2,
-    }) +
-    (measure === "late" ? "%" : "")
-  );
-}
-function Results({ rows, part }: Readonly<{ rows: Row[]; part: Part }>) {
-  if (!rows.length) return <span>No rows</span>;
-  if (!rows[0].label)
-    return (
-      <strong className="number">{value(rows[0].value, part.measure)}</strong>
-    );
-  const max = Math.max(...rows.map((r) => r.value || 0));
-  return (
-    <figure>
-      <figcaption>
-        {part.measure} by {part.group}
-      </figcaption>
-      {rows.map((r, i) => (
-        <div key={r.label} className="bar">
-          <span title={r.label}>{r.label}</span>
-          <div>
-            <i
-              style={{ width: (max ? (100 * (r.value || 0)) / max : 0) + "%" }}
-              className={i === 0 ? "peak" : ""}
-            />
-          </div>
-          <b>{value(r.value, part.measure)}</b>
-        </div>
+    <div className="choices">
+      {calendar && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const day = new FormData(e.currentTarget).get("day");
+            ask("Top 5 products on " + day);
+          }}
+        >
+          <input
+            type="date"
+            name="day"
+            aria-label="Sales date"
+            required
+            min={calendar.min}
+            max={calendar.max}
+            defaultValue="2017-11-24"
+          />
+          <button className="btn" disabled={busy} type="submit">
+            Compare products
+          </button>
+        </form>
+      )}
+      {choices.map((q) => (
+        <button
+          key={q}
+          className="btn outline"
+          disabled={busy}
+          onClick={() => ask(q)}
+        >
+          {q}
+        </button>
       ))}
-    </figure>
+    </div>
   );
 }
+
 function Code({ part, show }: Readonly<{ part: Part; show: boolean }>) {
   const [sql, setSql] = useState(true);
   const [open, setOpen] = useState(show);
@@ -74,15 +83,21 @@ export default function Answer({
   entry,
   show,
   reload,
-}: Readonly<{
-  entry: Entry;
-  show: boolean;
-  reload: () => void;
-}>) {
+  ask,
+  busy,
+}: Controls &
+  Readonly<{
+    entry: Entry;
+    show: boolean;
+    reload: () => void;
+  }>) {
   const [flag, setFlag] = useState(entry.flagged);
   const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
   const { result: r } = entry;
   async function toggle() {
+    setSaving(true);
+    setNote("");
     try {
       const data = await api<{ flagged: boolean }>(
         "history/" + entry.id + "/flag",
@@ -92,6 +107,8 @@ export default function Answer({
       reload();
     } catch {
       setNote("Could not save flag.");
+    } finally {
+      setSaving(false);
     }
   }
   async function copy() {
@@ -100,11 +117,15 @@ export default function Answer({
         [
           entry.question,
           r.status,
-          r.explanation,
-          ...r.parts.map((p) =>
-            JSON.stringify({ SQL: p.sql, Pandas: p.python }),
-          ),
-        ].join("\n"),
+          r.parts.length ? "" : r.explanation,
+          ...r.parts.map(resultText),
+          r.difference
+            ? "Difference · " +
+              value(r.difference.sql[0].value, r.parts[0].measure)
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
       );
       setNote("Copied");
     } catch {
@@ -122,10 +143,13 @@ export default function Answer({
           <TriangleAlert size={16} /> {r.status}
         </div>
       )}
-      <p>{r.explanation}</p>
+      {(r.status !== "Verified" ||
+        r.language !== "English" ||
+        r.parts[0]?.period === undefined) && <p>{r.explanation}</p>}
+      <Choices result={r} ask={ask} busy={busy} />
       {r.parts.map((part) => (
         <section key={part.question}>
-          {r.parts.length > 1 && <b>{part.question}</b>}
+          {part.matched ? <p>{summary(part)}</p> : <b>{part.question}</b>}
           {part.matched ? (
             <Results rows={part.sql} part={part} />
           ) : (
@@ -150,10 +174,13 @@ export default function Answer({
         </p>
       )}
       <footer>
-        <button aria-pressed={flag} onClick={toggle}>
+        <button disabled={saving} aria-pressed={flag} onClick={toggle}>
+          <Flag size={14} />
           {flag ? "Remove flag" : "Flag this answer"}
         </button>
-        <button onClick={copy}>Copy</button>
+        <button onClick={copy}>
+          <Copy size={14} /> Copy
+        </button>
         <output>{note}</output>
       </footer>
     </article>

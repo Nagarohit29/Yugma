@@ -7,7 +7,11 @@ export type User = {
   theme: string;
   show_code: boolean;
 };
-export type Row = { label?: string; value: number | null };
+export type Row = {
+  label?: string;
+  value: number | null;
+  revenue?: number | null;
+};
 export type Part = {
   question: string;
   sql: Row[];
@@ -17,6 +21,8 @@ export type Part = {
   matched: boolean;
   measure: string;
   group: string;
+  period?: string;
+  order_status?: string;
 };
 export type Entry = {
   id: string;
@@ -27,6 +33,9 @@ export type Entry = {
     parts: Part[];
     status: string;
     explanation: string;
+    choices?: string[];
+    calendar?: { min: string; max: string };
+    language: string;
     difference?: { sql: Row[]; python: Row[] };
   };
 };

@@ -62,7 +62,21 @@ def calculate(plan, frames):
     for _, other, key in plan.sources()[1]:
         df = df.merge(frames[other], on=key, how="inner")
     if plan.period:
-        df = df[df.date.str.startswith(plan.period, na=False)]
+        df = df[df.date.str.startswith(plan.prefixes, na=False)]
+    if plan.measure == "one_star":
+        df = df[df.review_score == "1"]
+    if plan.measure == "bestsellers":
+        products = df.groupby("product_id", sort=True)
+        units = products.order_id.count().sort_values(ascending=False, kind="stable")
+        revenue = products.price.sum(min_count=1)
+        return [
+            {
+                "label": str(k),
+                "value": int(v),
+                "revenue": None if pd.isna(revenue[k]) else float(revenue[k]),
+            }
+            for k, v in units.head(plan.top).items()
+        ]
     if plan.status:
         df = df[df.order_status == plan.status]
     if plan.measure == "rating":

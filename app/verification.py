@@ -22,8 +22,10 @@ def agree(left, right, tolerance=0.005):
         for a, b in zip(left, right, strict=True):
             if a.keys() != b.keys() or a.get("label") != b.get("label"):
                 return False
-            if abs(number(a["value"]) - number(b["value"])) > Decimal(str(tolerance)):
-                return False
+            fields = ["value", "revenue"] if "revenue" in a else ["value"]
+            for key in fields:
+                if abs(number(a[key]) - number(b[key])) > Decimal(str(tolerance)):
+                    return False
     except (KeyError, ValueError, TypeError, ArithmeticError):
         return False
     return True

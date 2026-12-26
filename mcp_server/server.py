@@ -88,10 +88,11 @@ def run_sql_query(query: str, user_id: UUID) -> dict[str, object]:
     with connection(user_id) as db, db.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT * FROM ({statement}) AS result LIMIT {MAX_ROWS + 1}")
         rows = capped(cur.fetchall(), MAX_ROWS)
-    return {
-        "executed": statement,
-        "rows": [{**r, "value": float(r["value"]) if r["value"] is not None else None} for r in rows],
-    }
+    for row in rows:
+        for key in ("value", "revenue"):
+            if row.get(key) is not None:
+                row[key] = float(row[key])
+    return {"executed": statement, "rows": rows}
 
 
 def project(db, plan):
