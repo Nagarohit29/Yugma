@@ -23,7 +23,12 @@ from pymysql.err import IntegrityError
 
 from app.database import database
 
-router = APIRouter(responses={429: {"description": "Rate limit exceeded"}})
+router = APIRouter(
+    responses={
+        429: {"description": "Rate limit exceeded"},
+        503: {"description": "Service temporarily unavailable. Retry after the indicated delay."},
+    }
+)
 
 
 class RateLimitExceeded(Exception):

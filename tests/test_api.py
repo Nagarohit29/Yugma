@@ -128,7 +128,8 @@ def test_secure_registration_default(api, monkeypatch):
     assert client.post("/api/signup", json={**body, "email": "user@example.com"}).status_code == 400
     monkeypatch.setattr(auth, "MAIL", True)
     response = client.post("/api/signup", json=body)
-    assert response.status_code == 400 and auth.COOKIE not in response.cookies
+    assert response.status_code == 400
+    assert auth.COOKIE not in response.cookies
     database.return_value.__enter__.return_value.execute.assert_not_called()
 
 
@@ -147,7 +148,8 @@ def test_password_policy_and_legacy_login(api):
                 "accepted": True,
             },
         )
-        assert response.status_code == 422 and password not in response.text
+        assert response.status_code == 422
+        assert password not in response.text
         with pytest.raises(ValidationError):
             auth.Change(current=secrets.token_urlsafe(), password=password)
         with pytest.raises(ValidationError):
@@ -167,7 +169,8 @@ def test_shared_password_limit(api, monkeypatch):
     monkeypatch.setattr(auth, "PASSWORD_SLOTS", slot)
     with slot, pytest.raises(HTTPException) as busy:
         auth.password_ok(None, SecretStr(secrets.token_urlsafe()))
-    assert busy.value.status_code == 503 and busy.value.headers["Retry-After"] == "1"
+    assert busy.value.status_code == 503
+    assert busy.value.headers["Retry-After"] == "1"
     with pytest.raises(ValueError):
         auth.password_work(MagicMock(side_effect=ValueError))
     assert auth.password_work(lambda: True)

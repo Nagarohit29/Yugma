@@ -22,6 +22,64 @@ const titles: Record<string, string[]> = {
   ],
   reset: ["Reset password", "Choose a new password.", "Save password"],
 };
+function AccessActions({
+  mode,
+  google,
+  label,
+  busy,
+  unavailable,
+}: Readonly<{
+  mode: string;
+  google: boolean;
+  label: string;
+  busy: boolean;
+  unavailable: boolean;
+}>) {
+  const signup = mode === "signup" || mode === "verify";
+  return (
+    <>
+      {unavailable ? (
+        <p>
+          {signup
+            ? "Email signup requires a mail connection."
+            : "Email recovery requires a mail connection. Signed-in users can change their password in Settings."}
+        </p>
+      ) : (
+        <button
+          type="submit"
+          disabled={busy}
+          className={signup ? "btn orange" : "btn"}
+        >
+          {busy ? "Please wait…" : label}
+        </button>
+      )}
+      {(mode === "login" || (mode === "signup" && google)) && (
+        <>
+          <div className="divider">or</div>
+          <button
+            type="button"
+            className="btn outline google-signin"
+            disabled={!google}
+            onClick={(e) => {
+              const terms =
+                e.currentTarget.form?.querySelector<HTMLInputElement>(
+                  "input[name=accepted]",
+                );
+              if (terms && !terms.reportValidity()) return;
+              window.location.replace("/api/google");
+            }}
+          >
+            Continue with Google
+          </button>
+          {!google && (
+            <small>Google sign-in is unavailable on this installation.</small>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export default function Access({
   mode,
   initialNote,
@@ -207,44 +265,13 @@ export default function Access({
           </p>
         )}
         {note && <output className="note">{note}</output>}
-        {unavailable ? (
-          <p>
-            {requestLink
-              ? "Email signup requires a mail connection."
-              : "Email recovery requires a mail connection. Signed-in users can change their password in Settings."}
-          </p>
-        ) : (
-          <button
-            type="submit"
-            disabled={busy}
-            className={signup ? "btn orange" : "btn"}
-          >
-            {busy ? "Please wait…" : submitLabel}
-          </button>
-        )}
-        {(login || (mode === "signup" && options.google)) && (
-          <>
-            <div className="divider">or</div>
-            <button
-              type="button"
-              className="btn outline google-signin"
-              disabled={!options.google}
-              onClick={(e) => {
-                const terms =
-                  e.currentTarget.form?.querySelector<HTMLInputElement>(
-                    "input[name=accepted]",
-                  );
-                if (terms && !terms.reportValidity()) return;
-                window.location.replace("/api/google");
-              }}
-            >
-              Continue with Google
-            </button>
-            {!options.google && (
-              <small>Google sign-in is unavailable on this installation.</small>
-            )}
-          </>
-        )}
+        <AccessActions
+          mode={mode}
+          google={options.google}
+          label={submitLabel}
+          busy={busy}
+          unavailable={unavailable}
+        />
         <p>
           {login && "New to Yugma? "}
           {signup && "Already have an account? "}
