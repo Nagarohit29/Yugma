@@ -1,5 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
+import { LogOut } from "lucide-react";
 import { DeleteAccount } from "./dialog";
 import { api, languages, type User } from "../client";
 export function Avatar({ user }: Readonly<{ user: User }>) {
@@ -48,11 +49,16 @@ export default function Settings({
       setBusy(false);
     }
   }
+  const [loggingOut, setLoggingOut] = useState(false);
   async function logout() {
+    if (loggingOut || busy) return;
+    setLoggingOut(true);
+    setMessage("");
     try {
       await api("logout", {});
       window.location.replace("/login");
     } catch {
+      setLoggingOut(false);
       setMessage("Please try signing out again.");
     }
   }
@@ -96,11 +102,16 @@ export default function Settings({
               required
               type="password"
               autoComplete="new-password"
-              minLength={15}
-              placeholder="At least 15 characters"
+              minLength={6}
+              placeholder="At least 6 characters"
               maxLength={128}
               name="password"
+              aria-describedby="password-rule"
             />
+            <small id="password-rule">
+              Use 6 to 128 characters. Avoid your current and last three
+              passwords.
+            </small>
           </label>
         </>
       )}
@@ -192,7 +203,7 @@ export default function Settings({
             </button>
           </div>
         </section>
-        <section>
+        <section className="security">
           <h3>Security</h3>
           {!user.google_account ? (
             <div className="spread">
@@ -208,10 +219,22 @@ export default function Settings({
             <small>Google manages your sign-in and password.</small>
           )}
           {edit === "password" && form}
+          <div className="spread">
+            <span>
+              Current session<small>Sign out on this device.</small>
+            </span>
+            <button
+              type="button"
+              className="btn outline logout"
+              disabled={busy || loggingOut}
+              aria-busy={loggingOut}
+              onClick={logout}
+            >
+              <LogOut size={17} aria-hidden="true" />
+              {loggingOut ? "Logging out…" : "Log out"}
+            </button>
+          </div>
           <DeleteAccount />
-          <button className="link" onClick={logout}>
-            Log out
-          </button>
         </section>
       </div>
     </main>

@@ -347,7 +347,10 @@ a:focus-visible {
   padding: 12px;
   border-color: #747775;
   color: #1f1f1f;
-  font: 500 14px/20px "Google Sans", "Inter Variable", sans-serif;
+  font:
+    500 14px/20px "Google Sans",
+    "Inter Variable",
+    sans-serif;
 }
 .google-signin::before {
   content: "";
@@ -910,8 +913,19 @@ tr:hover td {
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
-.settings .link {
-  align-self: flex-start;
+.security .spread > .btn {
+  min-height: 44px;
+  min-width: 144px;
+}
+.security .spread > span {
+  flex: 1 0 132px;
+}
+.settings .btn.logout {
+  gap: 8px;
+}
+.settings .btn.logout:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 .settings small {
   margin-top: 3px;
@@ -1217,7 +1231,8 @@ tr:hover td {
   color: #ff9c9c;
 }
 .deletion {
-  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
 }
 .confirm {
   position: fixed;

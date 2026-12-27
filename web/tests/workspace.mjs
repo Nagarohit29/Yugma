@@ -53,7 +53,7 @@ async function checkAnswer(page) {
   assert.equal(await main.getByRole("article").count(), 2);
 }
 
-async function checkSettings(page) {
+async function checkSettings(page, password) {
   await button(page, "Dashboard").click();
   await button(page.getByRole("main"), productQuestion).click();
   await page.getByText(verified).nth(1).waitFor();
@@ -64,8 +64,27 @@ async function checkSettings(page) {
   await page.getByText("Saved", { exact: true }).waitFor();
   await page.getByRole("switch").click();
   await page.getByRole("switch", { checked: false }).waitFor();
-  await button(page, "Log out").click();
+  await button(page, "Change password").click();
+  await page.getByLabel("Current password").fill(password);
+  const field = page.getByLabel("New password");
+  await field.fill(password);
+  await button(page, "Save changes").click();
+  await page.getByText(/Choose a password different/).waitFor();
+  const next = randomBytes(2).toString("hex") + "G!";
+  await field.fill(next.slice(1));
+  assert.ok(await field.evaluate((el) => el.validity.tooShort));
+  await field.fill(next);
+  await button(page, "Save changes").click();
+  await page
+    .getByText("Password changed. Other sessions were signed out.")
+    .waitFor();
+  const logout = button(page, "Log out");
+  assert.ok((await logout.boundingBox()).height >= 44);
+  await logout.focus();
+  await page.keyboard.press("Enter");
   await page.waitForURL(origin + "/login");
+  assert.equal((await page.request.get(origin + "/api/me")).status(), 401);
+  return next;
 }
 
 async function mobileSignIn(page, email, password) {
@@ -253,8 +272,8 @@ test(
     const password = randomBytes(24).toString("base64url");
     await signUp(page, email, password);
     await checkAnswer(page);
-    await checkSettings(page);
-    await mobileSignIn(page, email, password);
+    const changedPassword = await checkSettings(page, password);
+    await mobileSignIn(page, email, changedPassword);
     await chatControls(page);
     await removeAccount(page);
     assert.deepEqual(errors, []);

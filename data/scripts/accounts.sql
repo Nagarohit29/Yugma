@@ -13,6 +13,13 @@ CREATE TABLE IF NOT EXISTS users (
     reset_until DATETIME(6),
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 );
+CREATE TABLE IF NOT EXISTS password_history (
+    user_id CHAR(36) NOT NULL,
+    revision INT NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    PRIMARY KEY (user_id, revision),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS signup_tokens (
     email_hash CHAR(64) PRIMARY KEY,
     token_hash CHAR(64) NOT NULL,

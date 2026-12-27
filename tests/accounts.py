@@ -1,6 +1,7 @@
 """In-process integration on MySQL. Replace only the external mail and Google transports."""
 
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -122,6 +123,79 @@ def google(a, existing):
         remove_account(a)
 
 
+def password_history(client):
+    credentials = account(client)
+    email = credentials["email"]
+    initial = credentials["password"]
+    with auth.database() as db:
+        uid = db.execute("SELECT id FROM users WHERE email=%s", (email,)).fetchone()["id"]
+
+    def change(current, proposed):
+        return client.post("password", json={"current": current, "password": proposed})
+
+    def records():
+        with auth.database() as db:
+            return db.execute(
+                "SELECT password_hash FROM password_history WHERE user_id=%s ORDER BY revision DESC",
+                (uid,),
+            ).fetchall()
+
+    second, third, fourth = [secrets.token_urlsafe(18) for _ in range(3)]
+    assert change(initial, second).is_success
+    assert change(second, third).is_success
+    assert change(third, fourth).is_success
+    before = records()
+    assert len(before) == 3
+    assert all(row["password_hash"].startswith("$argon2id$") for row in before)
+    assert change(fourth, initial).status_code == 400
+
+    with patch.object(auth, "MAIL", True), patch.object(auth, "send_reset") as send:
+        assert client.post("forgot", json={"email": email}).is_success
+        token = send.call_args.args[1]
+
+        def redeem(proposed):
+            return client.post("reset", json={"token": token, "password": proposed})
+
+        for denied in (fourth, third, second, initial):
+            refusal = redeem(denied)
+            assert refusal.status_code == 400
+            assert "last three" in refusal.json()["detail"]
+        assert records() == before
+        assert client.get("me").is_success
+        fifth = secrets.token_hex(2) + "G!"
+        assert redeem(fifth).is_success
+        assert redeem(initial).status_code == 400
+    assert client.get("me").status_code == 401
+    assert client.post("login", json={"email": email, "password": fifth}).is_success
+    assert change(fifth, initial).is_success
+    assert len(records()) == 3
+    remove_account(client)
+    assert not records()
+
+
+def concurrent_changes(a, b):
+    creds = account(a)
+    assert b.post("login", json=creds).is_success
+
+    def change(client):
+        return client.post(
+            "password", json={"current": creds["password"], "password": secrets.token_urlsafe(20)}
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(change, (a, b)))
+    assert sorted(r.status_code for r in outcomes) in ([200, 401], [200, 409])
+    winner = a if outcomes[0].is_success else b
+    with auth.database() as db:
+        recorded = db.execute(
+            """SELECT COUNT(*) AS total FROM password_history h JOIN users u ON h.user_id=u.id
+               WHERE u.email=%s""",
+            (creds["email"],),
+        ).fetchone()
+    assert recorded["total"] == 1
+    remove_account(winner)
+
+
 def main():
     with login_client() as a, login_client() as b:
         verified_signup(a)
@@ -129,8 +203,10 @@ def main():
         recovery(a, b, creds)
         google(a, creds["email"])
         remove_account(b)
+        password_history(a)
+        concurrent_changes(a, b)
     print(
-        "MySQL verified signup, password expiry, replay, revocation and Google account handling passed."
+        "MySQL verified signup, password expiry, replay, revocation, password history, concurrent changes and Google accounts passed."
     )
 
 

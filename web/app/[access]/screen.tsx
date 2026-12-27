@@ -20,7 +20,11 @@ const titles: Record<string, string[]> = {
     "Enter the email you used to create your Yugma password.",
     "Send reset link",
   ],
-  reset: ["Reset password", "Choose a new password.", "Save password"],
+  reset: [
+    "Reset password",
+    "Choose a password different from your current and last three passwords.",
+    "Save password",
+  ],
 };
 function AccessActions({
   mode,
@@ -208,10 +212,10 @@ export default function Access({
                 required
                 type="password"
                 name="password"
-                minLength={login ? 8 : 15}
+                minLength={6}
                 maxLength={128}
                 autoComplete={login ? "current-password" : "new-password"}
-                placeholder={login ? "••••••••" : "At least 15 characters"}
+                placeholder={login ? "••••••••" : "At least 6 characters"}
               />
             </label>
           )}
@@ -223,7 +227,7 @@ export default function Access({
                 name="confirm"
                 autoComplete="new-password"
                 required
-                minLength={15}
+                minLength={6}
                 maxLength={128}
               />
             </label>

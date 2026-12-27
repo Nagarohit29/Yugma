@@ -35,7 +35,7 @@ services:
     volumes: ["./data/raw:/srv/data/raw:ro"]
   mcp:
     <<: *python
-    command: uvicorn mcp_server.server:app --host 0.0.0.0 --port 8001 --no-access-log
+    command: python -m uvicorn mcp_server.server:app --host 0.0.0.0 --port 8001 --no-access-log
     networks: [database, tools]
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8001),2).close()"]

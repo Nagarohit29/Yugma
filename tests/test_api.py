@@ -137,7 +137,13 @@ def test_password_policy_and_legacy_login(api):
     client, auth, _ = api
     from pydantic import ValidationError
 
-    for password in (secrets.token_hex(4), "a" * 20, "password123456789", "1234567890123456", "z" * 129):
+    for password in (
+        secrets.token_hex(3)[:5],
+        "a" * 20,
+        "password123456789",
+        "1234567890123456",
+        "z" * 129,
+    ):
         response = client.post(
             "/api/signup",
             json={
@@ -154,7 +160,14 @@ def test_password_policy_and_legacy_login(api):
             auth.Change(current=secrets.token_urlsafe(), password=password)
         with pytest.raises(ValidationError):
             auth.Reset(token=secrets.token_urlsafe(), password=password)
-    assert auth.Login(email="test@example.org", password=secrets.token_hex(4))
+    sample = secrets.token_hex(2) + "G!"
+    assert len(sample) == 6
+    assert auth.Login(email="test@example.org", password=sample)
+    assert auth.Signup(
+        email="test@example.org", first_name="Test", last_name="Case", accepted=True, password=sample
+    )
+    assert auth.Change(current=secrets.token_urlsafe(), password=sample)
+    assert auth.Reset(token=secrets.token_urlsafe(), password=sample)
     assert auth.Change(current=secrets.token_urlsafe(), password=secrets.token_hex(8))
 
 

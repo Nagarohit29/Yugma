@@ -90,7 +90,7 @@ def password_policy(value: SecretStr) -> SecretStr:
         "abcdefghijklmno",
     }
     if (
-        len(text) < 15
+        len(text) < 6
         or len(text) > 128
         or folded.rstrip("0123456789") in common
         or folded in "1234567890" * 14
@@ -110,7 +110,7 @@ class Email(BaseModel):
 
 
 class Login(Email):
-    password: SecretStr = Field(min_length=8, max_length=128)
+    password: SecretStr = Field(min_length=6, max_length=128)
 
 
 class Names(BaseModel):
@@ -377,10 +377,41 @@ def delete_account(body: Deletion, response: Response, user=Depends(current)):
     return sign_out(response)
 
 
+def rotate_password(db, user, password):
+    """Both callers hold the user row lock until history and session changes commit."""
+    uid = user["id"]
+    previous = db.execute(
+        """SELECT revision,password_hash FROM password_history
+           WHERE user_id=%s ORDER BY revision DESC LIMIT 3""",
+        (uid,),
+    ).fetchall()
+    if any(password_ok(entry, password) for entry in (user, *previous)):
+        raise HTTPException(
+            400, "Choose a password different from your current and last three passwords."
+        )
+
+    new_hash = password_work(HASH.hash, password.get_secret_value())
+    db.execute(
+        "INSERT INTO password_history (user_id,revision,password_hash) VALUES (%s,%s,%s)",
+        (uid, user["revision"], user["password_hash"]),
+    )
+    if len(previous) == 3:
+        db.execute(
+            "DELETE FROM password_history WHERE user_id=%s AND revision<=%s",
+            (uid, previous[-1]["revision"]),
+        )
+    db.execute(
+        """UPDATE users SET password_hash=%s,reset_hash=NULL,reset_until=NULL,
+           revision=revision+1 WHERE id=%s""",
+        (new_hash, uid),
+    )
+    db.execute("DELETE FROM sessions WHERE user_id=%s", (uid,))
+
+
 @router.post(
     "/password",
     responses={
-        400: {"description": "Invalid current password"},
+        400: {"description": "Invalid current password or password reuse"},
         409: {"description": "Stale account"},
         503: PASSWORD_BUSY,
     },
@@ -390,14 +421,14 @@ def password(body: Change, response: Response, user=Depends(current)):
     if not password_ok(user, body.current):
         raise HTTPException(400, "Check your current password.")
     with database() as db:
-        changed = db.execute(
-            """UPDATE users SET password_hash=%s,revision=revision+1,reset_hash=NULL
-                WHERE id=%s AND revision=%s""",
-            (password_work(HASH.hash, body.password.get_secret_value()), user["id"], user["revision"]),
-        ).rowcount
-        if not changed:
+        locked = db.execute(
+            """SELECT id,revision,password_hash FROM users WHERE id=%s AND revision=%s
+               AND password_hash IS NOT NULL FOR UPDATE""",
+            (user["id"], user["revision"]),
+        ).fetchone()
+        if not locked:
             raise HTTPException(409, "Log in again.")
-        db.execute("DELETE FROM sessions WHERE user_id=%s", (user["id"],))
+        rotate_password(db, locked, body.password)
         updated = read_user(db, user["id"])
     return issue(updated, response)
 
@@ -440,23 +471,21 @@ def forgot(body: Email, tasks: BackgroundTasks):
     return {"ok": True}
 
 
-@router.post("/reset", responses={400: {"description": "Invalid reset link"}, 503: PASSWORD_BUSY})
+@router.post(
+    "/reset",
+    responses={400: {"description": "Invalid reset link or password reuse"}, 503: PASSWORD_BUSY},
+)
 def reset(body: Reset):
     consume("resets", 15, 3)
     with database() as db:
         user = db.execute(
-            """SELECT id FROM users WHERE reset_hash=%s AND reset_until>NOW(6)
+            """SELECT id,revision,password_hash FROM users WHERE reset_hash=%s AND reset_until>NOW(6)
                     AND password_hash IS NOT NULL FOR UPDATE""",
             (digest(body.token),),
         ).fetchone()
         if not user:
             raise HTTPException(400, "Invalid or expired link. Request a new one.")
-        db.execute(
-            """UPDATE users SET password_hash=%s,reset_hash=NULL,reset_until=NULL,
-                    revision=revision+1 WHERE id=%s""",
-            (password_work(HASH.hash, body.password.get_secret_value()), user["id"]),
-        )
-        db.execute("DELETE FROM sessions WHERE user_id=%s", (user["id"],))
+        rotate_password(db, user, body.password)
     return {"ok": True}
 
 
