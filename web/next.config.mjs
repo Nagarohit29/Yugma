@@ -1,13 +1,3 @@
-const policy = [
-  "default-src 'self'",
-  "frame-ancestors 'none'",
-  "base-uri 'none'",
-  "object-src 'none'",
-  "form-action 'self'",
-  "img-src 'self' data:",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
-].join("; ");
 export default {
   output: "standalone",
   poweredByHeader: false,
@@ -17,7 +7,6 @@ export default {
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: policy },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "no-referrer" },
           {

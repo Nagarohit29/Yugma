@@ -12,6 +12,11 @@ export default function Policy() {
       </p>
       <h2 id="privacy">Privacy</h2>
       <p>
+        Email signup and password reset links expire after 15 minutes. The
+        service stores a hash of each link token. Your email provider handles
+        the message that contains the link.
+      </p>
+      <p>
         The service stores your account details, preferences, questions, results
         and flags in MySQL. It uses a session cookie. A query can refer back to
         the last verified question in its current conversation. Approved query

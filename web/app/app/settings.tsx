@@ -96,7 +96,8 @@ export default function Settings({
               required
               type="password"
               autoComplete="new-password"
-              minLength={8}
+              minLength={15}
+              placeholder="At least 15 characters"
               maxLength={128}
               name="password"
             />

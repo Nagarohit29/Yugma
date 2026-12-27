@@ -6,7 +6,8 @@ import smtplib
 import ssl
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from typing import Literal
+from threading import BoundedSemaphore
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import jwt
@@ -16,7 +17,8 @@ from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pydantic_core import PydanticCustomError
 from pymysql.err import IntegrityError
 
 from app.database import database
@@ -38,6 +40,8 @@ if not SECURE and ORIGIN not in {"http://localhost:3000", "http://127.0.0.1:3000
     raise RuntimeError("HTTPS required outside local development")
 COOKIE = "__Host-yugma" if SECURE else "yugma"
 HASH = PasswordHasher()
+# One API process per 1 GiB container. Four 64 MiB operations leave room for requests.
+PASSWORD_SLOTS = BoundedSemaphore(4)
 DUMMY = HASH.hash(secrets.token_urlsafe(32))
 LANG = Literal["Match", "English", "Telugu", "Tamil", "Hindi"]
 SECRET = os.environ["JWT_SECRET"]
@@ -56,6 +60,45 @@ if GOOGLE:
     )
 
 
+def sample_signup():
+    return not SECURE and not MAIL and os.getenv("SAMPLE_DATA") == "true"
+
+
+def password_policy(value: SecretStr) -> SecretStr:
+    text = value.get_secret_value()
+    folded = "".join(c for c in text.casefold() if c.isalnum())
+    common = {
+        "password",
+        "passw0rd",
+        "qwerty",
+        "qwertyuiop",
+        "letmein",
+        "iloveyou",
+        "welcome",
+        "yugma",
+        "administrator",
+        "correcthorsebatterystaple",
+        "thisismypassword",
+        "thisisapassword",
+        "changeme",
+        "abcdefghijklmno",
+    }
+    if (
+        len(text) < 15
+        or len(text) > 128
+        or folded.rstrip("0123456789") in common
+        or folded in "1234567890" * 14
+        or folded in "0987654321" * 14
+        or folded in "abcdefghijklmnopqrstuvwxyz" * 5
+        or any(text == text[:n] * (len(text) // n) for n in range(1, len(text) // 2 + 1))
+    ):
+        raise PydanticCustomError("weak_password", "Choose a longer, less predictable password.")
+    return value
+
+
+NewPassword = Annotated[SecretStr, AfterValidator(password_policy)]
+
+
 class Email(BaseModel):
     email: EmailStr
 
@@ -70,7 +113,9 @@ class Names(BaseModel):
     last_name: str = Field(max_length=60)
 
 
-class Signup(Login):
+class Signup(Email):
+    token: str | None = Field(default=None, min_length=32, max_length=100)
+    password: NewPassword
     first_name: str = Field(pattern=r"\S", max_length=60)
     last_name: str = Field(pattern=r"\S", max_length=60)
     language: LANG = "Match"
@@ -85,12 +130,12 @@ class Settings(Names):
 
 class Change(BaseModel):
     current: SecretStr = Field(max_length=128)
-    password: SecretStr = Field(min_length=8, max_length=128)
+    password: NewPassword
 
 
 class Reset(BaseModel):
     token: str = Field(min_length=32, max_length=100)
-    password: SecretStr = Field(min_length=8, max_length=128)
+    password: NewPassword
 
 
 class Deletion(BaseModel):
@@ -131,9 +176,20 @@ def public(user):
     return profile
 
 
+def password_work(operation, *args):
+    if not PASSWORD_SLOTS.acquire(timeout=0.5):
+        raise HTTPException(503, "Please try again shortly.", headers={"Retry-After": "1"})
+    try:
+        return operation(*args)
+    finally:
+        PASSWORD_SLOTS.release()
+
+
 def password_ok(user, password):
     try:
-        return HASH.verify((user or {}).get("password_hash") or DUMMY, password.get_secret_value())
+        return password_work(
+            HASH.verify, (user or {}).get("password_hash") or DUMMY, password.get_secret_value()
+        )
     except VerificationError:
         return False
 
@@ -185,23 +241,68 @@ def current(request: Request):
 
 @router.get("/options")
 def options():
-    return {"google": GOOGLE, "mail": MAIL, "frontier": bool(os.getenv("FRONTIER_MODEL"))}
+    return {
+        "google": GOOGLE,
+        "mail": MAIL,
+        "sample_signup": sample_signup(),
+        "frontier": bool(os.getenv("FRONTIER_MODEL")),
+    }
 
 
-@router.post("/signup", responses={409: {"description": "Account conflict"}})
+@router.post("/signup/request", responses={503: {"description": "Mail unavailable"}})
+def request_signup(body: Email, tasks: BackgroundTasks):
+    if not MAIL:
+        raise HTTPException(503, "Email signup needs SMTP configuration.")
+    email = body.email.lower()
+    key = digest(email)
+    consume("mail", 10, 1)
+    consume("signup" + key, 2, 0.2)
+    token = secrets.token_urlsafe(40)
+    with database() as db:
+        db.execute("DELETE FROM signup_tokens WHERE expires<=NOW(6)")
+    with database() as db:
+        if not db.execute("SELECT id FROM users WHERE email=%s", (email,)).fetchone():
+            db.execute(
+                """INSERT INTO signup_tokens VALUES(%s,%s,DATE_ADD(NOW(6),INTERVAL 15 MINUTE))
+                   ON DUPLICATE KEY UPDATE token_hash=%s,expires=DATE_ADD(NOW(6),INTERVAL 15 MINUTE)""",
+                (key, digest(token), digest(token)),
+            )
+            tasks.add_task(send_link, email, token, "verify")
+    return {"ok": True}
+
+
+INVALID_SIGNUP = "Check your address and open the latest signup link, or log in."
+
+
+def verify_signup(db, email, token):
+    if sample_signup() and email.endswith("@example.org"):
+        return
+    if (
+        not token
+        or db.execute(
+            "DELETE FROM signup_tokens WHERE email_hash=%s AND token_hash=%s AND expires>NOW(6)",
+            (digest(email), digest(token)),
+        ).rowcount
+        != 1
+    ):
+        raise HTTPException(400, INVALID_SIGNUP)
+
+
+@router.post("/signup", responses={400: {"description": "Invalid signup link"}})
 def signup(body: Signup, response: Response):
     consume("registrations", 20, 4)
     email = body.email.lower()
     uid = uuid4()
     try:
         with database() as db:
+            verify_signup(db, email, body.token)
             db.execute(
                 """INSERT INTO users(id,email,password_hash,first_name,last_name,language)
                    VALUES(%s,%s,%s,%s,%s,%s)""",
                 (
                     uid,
                     email,
-                    HASH.hash(body.password.get_secret_value()),
+                    password_work(HASH.hash, body.password.get_secret_value()),
                     body.first_name.strip(),
                     body.last_name.strip(),
                     body.language,
@@ -209,7 +310,7 @@ def signup(body: Signup, response: Response):
             )
             user = read_user(db, uid)
     except IntegrityError:
-        raise HTTPException(409, "Account could not be created. Try logging in.") from None
+        raise HTTPException(400, INVALID_SIGNUP) from None
     return issue(user, response)
 
 
@@ -282,7 +383,7 @@ def password(body: Change, response: Response, user=Depends(current)):
         changed = db.execute(
             """UPDATE users SET password_hash=%s,revision=revision+1,reset_hash=NULL
                 WHERE id=%s AND revision=%s""",
-            (HASH.hash(body.password.get_secret_value()), user["id"], user["revision"]),
+            (password_work(HASH.hash, body.password.get_secret_value()), user["id"], user["revision"]),
         ).rowcount
         if not changed:
             raise HTTPException(409, "Log in again.")
@@ -292,12 +393,16 @@ def password(body: Change, response: Response, user=Depends(current)):
 
 
 def send_reset(email, token):
+    send_link(email, token, "reset")
+
+
+def send_link(email, token, purpose: Literal["reset", "verify"]):
     message = EmailMessage()
-    message["Subject"] = "Reset your Yugma password"
+    message["Subject"] = "Reset your Yugma password" if purpose == "reset" else "Verify your Yugma email"
     message["From"] = os.environ["SMTP_FROM"]
     message["To"] = email
     message.set_content(
-        f"Use this link within 15 minutes to choose a new password.\n{ORIGIN}/reset#{token}"
+        f"Use this link within 15 minutes to choose your password.\n{ORIGIN}/{purpose}#{token}\nIf you did not request this, ignore this message."
     )
     context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
     context.check_hostname = True
@@ -339,7 +444,7 @@ def reset(body: Reset):
         db.execute(
             """UPDATE users SET password_hash=%s,reset_hash=NULL,reset_until=NULL,
                     revision=revision+1 WHERE id=%s""",
-            (HASH.hash(body.password.get_secret_value()), user["id"]),
+            (password_work(HASH.hash, body.password.get_secret_value()), user["id"]),
         )
         db.execute("DELETE FROM sessions WHERE user_id=%s", (user["id"],))
     return {"ok": True}

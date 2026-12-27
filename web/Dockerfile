@@ -6,9 +6,10 @@ COPY package*.json ./
 RUN npm ci --ignore-scripts --no-audit
 COPY . .
 RUN npm run build
-FROM base
-ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
-COPY --from=build --chown=node:node /web/.next/standalone ./
-COPY --from=build --chown=node:node /web/.next/static ./.next/static
-USER node
-CMD ["node","server.js"]
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
+WORKDIR /web
+ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1
+COPY --from=build --chown=65532:65532 /web/.next/standalone ./
+COPY --from=build --chown=65532:65532 /web/.next/static ./.next/static
+USER 65532:65532
+CMD ["server.js"]

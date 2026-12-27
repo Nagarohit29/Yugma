@@ -42,12 +42,13 @@ jobs:
         run: |
           source scripts/ci-env.sh
           trap 'docker compose down -v' EXIT
-          docker compose build api web
+          docker compose build mysql api web
           docker compose up -d --no-build
           curl --retry 20 --retry-all-errors --retry-delay 3 -fsS http://localhost:3000/api/health
           python -m tests.smoke
           docker compose run -T --rm --no-deps -v "$PWD/tests:/srv/tests:ro" api python -m tests.accounts
           npm run test:browser --prefix web
+          bash scripts/scan-images.sh yugma-backend:local "$(docker compose images -q web)"
   cloud-quality:
     name: SonarQube Cloud grades and duplication
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'

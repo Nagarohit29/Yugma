@@ -17,6 +17,61 @@ def login_client():
     )
 
 
+def verified_signup(c):
+    address = {"email": f"{uuid4()}@example.org"}
+    body = {
+        **address,
+        "first_name": "Test",
+        "last_name": "Signup",
+        "accepted": True,
+        "password": secrets.token_urlsafe(24),
+    }
+    with patch.object(auth, "MAIL", True), patch.object(auth, "send_link") as mail:
+        assert c.post("signup", json=body).status_code == 400
+        link = c.post("signup/request", json=address)
+        assert link.status_code == 200
+        email, first, purpose = mail.call_args.args
+        assert purpose == "verify" and email == address["email"]
+        assert first not in link.text
+        assert c.get("me").status_code == 401
+        with auth.database() as db:
+            assert not db.execute("SELECT id FROM users WHERE email=%s", (email,)).fetchone()
+            db.execute(
+                "UPDATE signup_tokens SET expires=NOW(6) WHERE email_hash=%s", (auth.digest(email),)
+            )
+        assert c.post("signup", json={**body, "token": first}).status_code == 400
+        assert c.post("signup/request", json=address).is_success
+        token = mail.call_args.args[1]
+        assert token != first
+        body["token"] = token
+        other = {**body, "email": f"{uuid4()}@example.org"}
+        assert c.post("signup", json=other).status_code == 400
+        assert c.post("signup", json=body).is_success
+        assert c.get("me").json()["email"] == email
+        assert c.post("logout", json={}).is_success
+        assert c.post("signup", json=body).status_code == 400
+        assert c.get("me").status_code == 401
+        assert c.post("login", json={**address, "password": body["password"]}).is_success
+        remove_account(c)
+
+
+def google_recovery(c, email):
+    with patch.object(auth, "MAIL", True), patch.object(auth, "send_link") as mail:
+        for route in ("forgot", "signup/request"):
+            reply = c.post(route, json={"email": email})
+            assert reply.status_code == 200 and reply.json() == {"ok": True}
+        mail.assert_not_called()
+        stale = secrets.token_urlsafe(40)
+        with auth.database() as db:
+            db.execute(
+                "UPDATE users SET reset_hash=%s,reset_until=NOW()+INTERVAL 1 MINUTE WHERE email=%s",
+                (auth.digest(stale), email),
+            )
+        reset = {"token": stale, "password": secrets.token_urlsafe(24)}
+        assert c.post("reset", json=reset).status_code == 400
+        assert c.get("me").json()["google_account"]
+
+
 def recovery(a, b, creds):
     email = {"email": creds["email"]}
     assert b.post("login", json=creds).is_success
@@ -61,6 +116,7 @@ def google(a, existing):
         info["email"] = f"{uuid4()}@example.org"
         assert callback().endswith("/app")
         assert a.get("me").json()["email"] == info["email"]
+        google_recovery(a, info["email"])
         assert a.post("logout", json={}).is_success
         assert callback().endswith("/app")
         remove_account(a)
@@ -68,11 +124,14 @@ def google(a, existing):
 
 def main():
     with login_client() as a, login_client() as b:
+        verified_signup(a)
         creds = account(a)
         recovery(a, b, creds)
         google(a, creds["email"])
         remove_account(b)
-    print("MySQL password expiry, replay, revocation and Google account handling passed.")
+    print(
+        "MySQL verified signup, password expiry, replay, revocation and Google account handling passed."
+    )
 
 
 if __name__ == "__main__":

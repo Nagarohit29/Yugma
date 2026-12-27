@@ -142,6 +142,44 @@ async function removeAccount(page) {
   await page.waitForURL(origin + "/login");
 }
 
+test("Signup requests only an address and consumes the email fragment privately", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const email = randomUUID() + "@example.org";
+  const token = randomBytes(40).toString("base64url");
+  const requests = [];
+  await page.route(origin + "/api/options", (route) =>
+    route.fulfill({
+      json: { google: false, mail: true, sample_signup: false },
+    }),
+  );
+  await page.route(origin + "/api/signup**", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route(origin + "/app", (route) =>
+    route.fulfill({ body: "Signed in" }),
+  );
+  await page.goto(origin + "/signup");
+  await page.getByLabel("Work email").fill(email);
+  await page.getByRole("checkbox").check();
+  await button(page, "Send verification link").click();
+  await page.getByText(/check your inbox/).waitFor();
+  assert.deepEqual(requests, [{ email }]);
+  await page.goto(origin + "/verify#" + token);
+  await page.waitForURL(origin + "/verify");
+  await page.getByLabel("Work email").fill(email);
+  await page.getByLabel("First name").fill("Test");
+  await page.getByLabel("Last name").fill("User");
+  await page.getByLabel("Password").fill(randomBytes(24).toString("base64url"));
+  await page.getByRole("checkbox").check();
+  await button(page, "Create account").click();
+  await page.waitForURL(origin + "/app");
+  assert.equal(requests[1].token, token);
+  assert.equal(requests[1].email, email);
+});
+
 test("Google sign-in shows the local logo and respects signup consent", async (t) => {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   t.after(() => browser.close());
@@ -155,12 +193,28 @@ test("Google sign-in shows the local logo and respects signup consent", async (t
       body: "Google sign-in started",
     }),
   );
+  let lastNonce;
   for (const [path, width] of [
     ["login", 1280],
     ["signup", 360],
   ]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto(origin + "/" + path);
+    const response = await page.goto(origin + "/" + path);
+    const policy = response.headers()["content-security-policy"];
+    const scripts = policy
+      .split("; ")
+      .find((part) => part.startsWith("script-src "));
+    assert.doesNotMatch(scripts, /unsafe-inline|unsafe-eval/);
+    const nonce = scripts.match(/'nonce-([^']+)'/)?.[1];
+    assert.ok(nonce && nonce !== lastNonce);
+    lastNonce = nonce;
+    assert.equal(
+      await page
+        .locator("script[nonce]")
+        .first()
+        .evaluate((el) => el.nonce),
+      nonce,
+    );
     const google = button(page, "Continue with Google");
     const loaded = await google.evaluate(async (el) => {
       const background = getComputedStyle(el, "::before").backgroundImage;

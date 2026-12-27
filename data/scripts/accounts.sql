@@ -13,6 +13,12 @@ CREATE TABLE IF NOT EXISTS users (
     reset_until DATETIME(6),
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 );
+CREATE TABLE IF NOT EXISTS signup_tokens (
+    email_hash CHAR(64) PRIMARY KEY,
+    token_hash CHAR(64) NOT NULL,
+    expires DATETIME(6) NOT NULL,
+    INDEX (expires)
+);
 CREATE TABLE IF NOT EXISTS chats (
     user_id CHAR(36) NOT NULL,
     id CHAR(36) NOT NULL,

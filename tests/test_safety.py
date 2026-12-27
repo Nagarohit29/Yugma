@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.agents.client import envelope, redact
+from app.agents.client import envelope
 from app.agents.graph import run
 from app.verification import agree
 from mcp_server.server import run_python_query, run_sql_query
@@ -58,8 +58,16 @@ def test_tools_reject_unknown_operations():
         run_python_query("print('not an analytics plan')", uuid4())
 
 
-def test_redaction_and_bad_source():
-    assert "example.org" not in redact("orders for redacted@example.org")
-    assert "1234567890" not in redact("call 1234567890")
+def test_question_text_never_reaches_logs(capsys):
+    for question in ("Top 5 products in 2018", "Northstar project"):
+        asyncio.run(run(question, "Match", None, Fixture()))
+    asyncio.run(run("Orders", "Match", None, Fixture(bad=True)))
+    captured = capsys.readouterr()
+    assert "restatement" in captured.out
+    for marker in ("products", "northstar", "orders", "resolved"):
+        assert marker not in (captured.out + captured.err).lower()
+
+
+def test_bad_source():
     # Both paths may faithfully reproduce a wrong source amount.
     assert agree([{"value": -50}], [{"value": -50}])

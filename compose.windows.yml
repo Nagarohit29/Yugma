@@ -22,7 +22,9 @@ services:
     environment: *database
     volumes: [*ca]
   api:
-    environment: *database
+    environment:
+      <<: *database
+      SAMPLE_DATA: "false"
     volumes: [*ca]
 networks:
   windows: {}

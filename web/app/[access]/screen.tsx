@@ -6,7 +6,12 @@ import { Brand } from "../brand";
 const titles: Record<string, string[]> = {
   signup: [
     "Create your account",
-    "Verified answers, from day one.",
+    "Use an @example.org address for this local demo.",
+    "Create account",
+  ],
+  verify: [
+    "Finish signing up",
+    "Enter the email that received this link and choose your password.",
     "Create account",
   ],
   login: ["Welcome back", "Log in to ask your data a question.", "Log in"],
@@ -21,42 +26,57 @@ export default function Access({
   mode,
   initialNote,
 }: Readonly<{ mode: string; initialNote: string }>) {
-  const [options, setOptions] = useState({ google: false, mail: false });
+  const [options, setOptions] = useState({
+    google: false,
+    mail: false,
+    sample_signup: false,
+  });
   const [note, setNote] = useState(initialNote);
   const [busy, setBusy] = useState(false);
-  const resetToken = useRef("");
+  const linkToken = useRef("");
   useEffect(() => {
-    if (mode === "reset" && location.hash) {
-      resetToken.current = location.hash.slice(1);
+    if ((mode === "reset" || mode === "verify") && location.hash) {
+      linkToken.current = location.hash.slice(1);
       window.history.replaceState(null, "", location.pathname);
     }
     api<typeof options>("options")
       .then(setOptions)
       .catch(() => setNote("Service unavailable."));
   }, [mode]);
-  const signup = mode === "signup",
+  const verify = mode === "verify",
+    signup = mode === "signup" || verify,
+    requestLink = mode === "signup" && !options.sample_signup,
+    unavailable = (requestLink || mode === "forgot") && !options.mail,
     login = mode === "login";
   const [title, description, action] = titles[mode];
+  const submitLabel = requestLink ? "Send verification link" : action;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || (mode === "forgot" && !options.mail)) return;
+    if (busy || unavailable) return;
     setBusy(true);
     setNote("");
     const form = new FormData(e.currentTarget);
     try {
+      if (requestLink) {
+        await api("signup/request", { email: form.get("email") });
+        setNote(
+          "If this address is available, check your inbox to finish signing up within 15 minutes. Already registered? Log in instead.",
+        );
+        return;
+      }
+      if ((mode === "reset" || verify) && !linkToken.current)
+        throw new Error(
+          "Open the link from your email, or request a new link.",
+        );
       if (mode === "reset") {
-        if (!resetToken.current)
-          throw new Error(
-            "Open the link from your reset email, or request a new link.",
-          );
         if (form.get("confirm") !== form.get("password"))
           throw new Error("The passwords do not match.");
         form.delete("confirm");
       }
-      await api(mode, {
+      await api(verify ? "signup" : mode, {
         ...Object.fromEntries(form),
         ...(signup ? { accepted: form.has("accepted") } : {}),
-        ...(mode === "reset" ? { token: resetToken.current } : {}),
+        ...(mode === "reset" || verify ? { token: linkToken.current } : {}),
       });
       if (mode === "forgot")
         setNote(
@@ -78,10 +98,14 @@ export default function Access({
       <form className={"access " + mode} onSubmit={submit}>
         <header>
           <h1>{title}</h1>
-          <p>{description}</p>
+          <p>
+            {requestLink
+              ? "Verify your email first, then choose a password."
+              : description}
+          </p>
         </header>
         <div className="fields">
-          {signup && (
+          {signup && !requestLink && (
             <div className="pair">
               <label>
                 <span>First name</span>
@@ -117,7 +141,7 @@ export default function Access({
               />
             </label>
           )}
-          {mode !== "forgot" && (
+          {mode !== "forgot" && !requestLink && (
             <label>
               <span className="spread">
                 Password{login && <Link href="/forgot">Forgot?</Link>}
@@ -126,10 +150,10 @@ export default function Access({
                 required
                 type="password"
                 name="password"
-                minLength={8}
+                minLength={login ? 8 : 15}
                 maxLength={128}
                 autoComplete={login ? "current-password" : "new-password"}
-                placeholder={login ? "••••••••" : "At least 8 characters"}
+                placeholder={login ? "••••••••" : "At least 15 characters"}
               />
             </label>
           )}
@@ -141,12 +165,12 @@ export default function Access({
                 name="confirm"
                 autoComplete="new-password"
                 required
-                minLength={8}
+                minLength={15}
                 maxLength={128}
               />
             </label>
           )}
-          {signup && (
+          {signup && !requestLink && (
             <label>
               <span>Preferred language</span>
               <select name="language">
@@ -174,6 +198,7 @@ export default function Access({
             </span>
           </label>
         )}
+        {verify && <Link href="/signup">Request a new signup link</Link>}
         {mode === "reset" && <Link href="/forgot">Request a new link</Link>}
         {mode === "forgot" && (
           <p>
@@ -182,10 +207,11 @@ export default function Access({
           </p>
         )}
         {note && <output className="note">{note}</output>}
-        {mode === "forgot" && !options.mail ? (
+        {unavailable ? (
           <p>
-            Email recovery requires an SMTP connection. Signed-in users can
-            change their password in Settings.
+            {requestLink
+              ? "Email signup requires a mail connection."
+              : "Email recovery requires a mail connection. Signed-in users can change their password in Settings."}
           </p>
         ) : (
           <button
@@ -193,10 +219,10 @@ export default function Access({
             disabled={busy}
             className={signup ? "btn orange" : "btn"}
           >
-            {busy ? "Please wait…" : action}
+            {busy ? "Please wait…" : submitLabel}
           </button>
         )}
-        {(login || (signup && options.google)) && (
+        {(login || (mode === "signup" && options.google)) && (
           <>
             <div className="divider">or</div>
             <button

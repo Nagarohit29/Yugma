@@ -8,11 +8,11 @@ Use Docker Compose v2, Python 3.13 and PowerShell 7 on Windows. The first comman
 
 ```powershell
 python scripts/dataset.py
-./scripts/local.ps1 build api web
+./scripts/local.ps1 build
 ./scripts/local.ps1 up -d --no-build
 ```
 
-Open [Yugma](http://localhost:3000) and create a local account. After the initial build, double-click `Start-Yugma.cmd` on Windows to start Docker Desktop and reopen the app. Stop services with `./scripts/local.ps1 down`. On other platforms export independent random 64-character hex values for MYSQL_ROOT_PASSWORD, ANALYTICS_PASSWORD, APP_PASSWORD, JWT_SECRET and MCP_SECRET, then use `docker compose` in place of the PowerShell wrapper. Keep these values in a secret manager. Use a separate Compose project with SAMPLE_DATA=true for synthetic fixtures.
+Open [Yugma](http://localhost:3000). For a new account, configure Google sign-in or SMTP as described below. After the initial build, double-click `Start-Yugma.cmd` on Windows to start Docker Desktop and reopen the app. Stop services with `./scripts/local.ps1 down`. On other platforms export independent random 64-character hex values for MYSQL_ROOT_PASSWORD, ANALYTICS_PASSWORD, APP_PASSWORD, JWT_SECRET and MCP_SECRET, then use `docker compose` in place of the PowerShell wrapper. Keep these values in a secret manager. Use a separate Compose project with SAMPLE_DATA=true for synthetic fixtures. Only the HTTP loopback sample without SMTP permits offline signup with @example.org addresses. Windows MySQL80 disables this exception.
 
 ## Windows MySQL80
 
@@ -44,7 +44,11 @@ See `.env.example` for optional integrations. The default local mode makes no in
 
 DATASET selects clean or corrupt. MAX_REPAIRS defaults to 2 and is capped at 3. NUMERIC_TOLERANCE defaults to 0.005 absolute. MAX_ROWS limits returned groups, default 100. QUERY_TIMEOUT_MS defaults to 8000. These are initial settings pending evaluation.
 
-### Google sign-in and password reset
+### Sign-in, email verification and password reset
+
+On upgrades, apply the additive `CREATE TABLE IF NOT EXISTS signup_tokens` statement in [accounts.sql](data/scripts/accounts.sql) to `yugma_accounts` before enabling new registrations. The initial loader creates the table on fresh installations. Existing accounts retain their login method and password.
+
+With SMTP configured, enter your address at [signup](http://localhost:3000/signup) and request a link. Open the newest **Verify your Yugma email** message within 15 minutes on this PC. Enter the same address and choose a password. Only the mailbox holder can complete registration. Signup, change and reset require 15 to 128 characters and reject common patterns. Existing passwords still work. Google-only accounts continue to use Google for sign-in and recovery.
 
 **Google sign-in.** The [login](http://localhost:3000/login) and [signup](http://localhost:3000/signup) pages share the **Continue with Google** button. It displays Google's [official multicolor G](https://developers.google.com/identity/branding-guidelines) from a local asset. Signup requires accepting the terms before continuing to Google.
 
@@ -54,7 +58,7 @@ Create a [Google OAuth web client](https://console.cloud.google.com/auth/clients
 ./scripts/configure.ps1 -GoogleClientFile "C:\path\to\client.json"
 ```
 
-**Reset emails through Gmail.** Configure the sender in the Google Account that owns the mailbox. Google Cloud OAuth clients handle sign-in separately.
+**Verification and reset emails through Gmail.** Configure the sender in the Google Account that owns the mailbox. Google Cloud OAuth clients handle sign-in separately.
 
 1. Select the sender account and enable [2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification).
 2. Open [App Passwords](https://myaccount.google.com/apppasswords) for that same account. If Google asks you to verify your identity with a six-digit Authenticator code, enter it on Google's sign-in page only.
@@ -89,6 +93,10 @@ Run `python -m tests.smoke` only against an isolated test deployment. It creates
 ### Benchmarks and release
 
 The weekly GitHub benchmark exercises the real Kaggle snapshot and its deterministic variant on separate runners. For a local repeat, start the stack and run `./scripts/local.ps1 -f docker-compose.yml -f tests/compose.yml run --rm --no-deps benchmark`. The test runs eight held-out English questions three times each. Each variant has its own reference queries. The generated pairs and the growing pool exclude those eight plans. Output includes latency, agreement, accuracy and per-tier column retrieval scores calculated directly using the Ragas ID-based precision and recall definitions. The initial local regression floors MIN_ACCURACY and MIN_AGREEMENT are 1.0. Only derived aggregate metrics are uploaded. Automatic SonarQube analysis runs on pull requests and main. The separate GitHub check rejects missing or stale results and duplication of 1.3% or higher.
+
+The API uses one process per 1 GiB container. Four Argon2 operations can run at once, including dummy checks for unknown accounts. Recalculate the memory budget before increasing the process count. Question text stays out of operational logs. Review access and retention for old logs separately. Each rendered page uses a fresh script nonce and must bypass shared HTML caching.
+
+CI and release scan both application runtime images with checksum-verified Grype. Any critical match or high match with an available fix blocks deployment. Review other matches with the distribution advisories. The optional Compose database image is separate from the Windows service and production database.
 
 Production deployment is a manual main-only GitHub workflow. It requires passing CI and both benchmark jobs. Configure the production environment with reviewers, AWS_REGION, ECS_CLUSTER and DEPLOY_ROLE_ARN. Restrict OIDC trust to this repository and environment. Provide private yugma-api, yugma-mcp and yugma-web ECS services with matching container names, ECR repositories yugma-backend and yugma-web, TLS, encrypted private MySQL and runtime secret references. Grant the release role only the ECR, ECS and task role permissions those resources need. Use a separate MySQL provisioning job for the initial database import. Keep backups encrypted and versioned. Check trace errors and disagreement rates weekly. Model hosting and training are separate.
 

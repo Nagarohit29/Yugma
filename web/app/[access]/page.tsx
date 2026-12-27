@@ -14,7 +14,8 @@ export default async function Page({
   params: Promise<{ access: string }>;
 }>) {
   const { access } = await params;
-  if (!["signup", "login", "reset", "forgot"].includes(access)) notFound();
+  if (!["signup", "login", "reset", "forgot", "verify"].includes(access))
+    notFound();
   const { error, reset } = await searchParams;
   let note = "";
   if (access === "login") {

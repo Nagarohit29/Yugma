@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "tsc --noEmit && eslint app --max-warnings=0"
+    "lint": "tsc --noEmit && eslint app proxy.ts --max-warnings=0"
   },
   "dependencies": {
     "@fontsource-variable/inter": "6.0.0",

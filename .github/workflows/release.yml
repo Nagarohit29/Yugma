@@ -32,6 +32,8 @@ jobs:
         run: |
           docker build -t yugma-backend .
           docker build -t yugma-web web
+      - name: Check both runtime images before requesting deployment credentials
+        run: bash scripts/scan-images.sh yugma-backend yugma-web
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-region: ${{ vars.AWS_REGION }}

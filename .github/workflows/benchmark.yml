@@ -37,7 +37,7 @@ jobs:
           source scripts/ci-env.sh
           trap 'docker compose down -v' EXIT
           python scripts/dataset.py
-          docker compose build api
+          docker compose build mysql api
           docker compose up -d --wait --wait-timeout 420 --no-build mcp
           docker compose -f docker-compose.yml -f tests/compose.yml run --rm --no-deps benchmark | tee benchmark.log
           tail -n 1 benchmark.log > benchmark.json

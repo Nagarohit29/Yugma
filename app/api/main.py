@@ -52,6 +52,10 @@ async def throttled(request, exc: RateLimitExceeded):
 
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
+    if any(err["type"] == "weak_password" for err in exc.errors()):
+        return JSONResponse(
+            {"detail": "Use 15 to 128 characters and avoid common or repeated passwords."}, 422
+        )
     return JSONResponse({"detail": "Please check the required fields and their length."}, 422)
 
 

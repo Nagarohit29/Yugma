@@ -9,7 +9,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.client import Frontier, redact
+from app.agents.client import Frontier
 from app.agents.retrieval import index
 from app.agents.understanding import (
     Clarify,
@@ -138,7 +138,7 @@ class Workflow:
         )
         text, detected = await understand(question, previous, frontier)
         parts, combination = split_query(text)
-        print(json.dumps({"event": "restatement", "resolved": redact(text), "followup": bool(previous)}))
+        print(json.dumps({"event": "restatement", "followup": bool(previous)}))
         return {
             "resolved": text,
             "parts": parts,

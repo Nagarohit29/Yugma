@@ -35,6 +35,8 @@ def test_http_policy(api):
 
 def test_session_cookie(api, monkeypatch):
     client, auth, _ = api
+    monkeypatch.setenv("SAMPLE_DATA", "true")
+    monkeypatch.setattr(auth, "MAIL", False)
     account = {
         "email": "test@example.org",
         "first_name": "Test",
@@ -100,6 +102,75 @@ def test_mail_requires_verified_tls(api, monkeypatch):
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname
     smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+
+
+def test_secure_registration_default(api, monkeypatch):
+    client, auth, _ = api
+    monkeypatch.delenv("SAMPLE_DATA", raising=False)
+    monkeypatch.setattr(auth, "MAIL", False)
+    monkeypatch.setattr(auth, "consume", MagicMock())
+    database = MagicMock()
+    monkeypatch.setattr(auth, "database", database)
+    address = {"email": "test@example.org"}
+    assert client.post("/api/signup/request", json=address).status_code == 503
+    body = {
+        **address,
+        "first_name": "Test",
+        "last_name": "Case",
+        "accepted": True,
+        "password": secrets.token_urlsafe(24),
+    }
+    assert client.post("/api/signup", json=body).status_code == 400
+    monkeypatch.setenv("SAMPLE_DATA", "true")
+    monkeypatch.setattr(auth, "SECURE", True)
+    assert not auth.sample_signup()
+    monkeypatch.setattr(auth, "SECURE", False)
+    assert client.post("/api/signup", json={**body, "email": "user@example.com"}).status_code == 400
+    monkeypatch.setattr(auth, "MAIL", True)
+    response = client.post("/api/signup", json=body)
+    assert response.status_code == 400 and auth.COOKIE not in response.cookies
+    database.return_value.__enter__.return_value.execute.assert_not_called()
+
+
+def test_password_policy_and_legacy_login(api):
+    client, auth, _ = api
+    from pydantic import ValidationError
+
+    for password in (secrets.token_hex(4), "a" * 20, "password123456789", "1234567890123456", "z" * 129):
+        response = client.post(
+            "/api/signup",
+            json={
+                "email": "test@example.org",
+                "first_name": "Test",
+                "last_name": "Case",
+                "password": password,
+                "accepted": True,
+            },
+        )
+        assert response.status_code == 422 and password not in response.text
+        with pytest.raises(ValidationError):
+            auth.Change(current=secrets.token_urlsafe(), password=password)
+        with pytest.raises(ValidationError):
+            auth.Reset(token=secrets.token_urlsafe(), password=password)
+    assert auth.Login(email="test@example.org", password=secrets.token_hex(4))
+    assert auth.Change(current=secrets.token_urlsafe(), password=secrets.token_hex(8))
+
+
+def test_shared_password_limit(api, monkeypatch):
+    _, auth, _ = api
+    from threading import BoundedSemaphore
+
+    from fastapi import HTTPException
+    from pydantic import SecretStr
+
+    slot = BoundedSemaphore(1)
+    monkeypatch.setattr(auth, "PASSWORD_SLOTS", slot)
+    with slot, pytest.raises(HTTPException) as busy:
+        auth.password_ok(None, SecretStr(secrets.token_urlsafe()))
+    assert busy.value.status_code == 503 and busy.value.headers["Retry-After"] == "1"
+    with pytest.raises(ValueError):
+        auth.password_work(MagicMock(side_effect=ValueError))
+    assert auth.password_work(lambda: True)
 
 
 def test_disconnected_services(api, monkeypatch):

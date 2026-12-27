@@ -38,12 +38,6 @@ def envelope(data):
     return "<untrusted_data>" + text + "</untrusted_data>"
 
 
-def redact(text):
-    # Keep the diagnostic vocabulary, mask contact details and identifiers.
-    text = re.sub(r"\+?\d[\d ()-]{6,30}\d", "[redacted]", text[:500])
-    return " ".join("[redacted]" if "@" in t or len(t) > 23 else t for t in text.split())
-
-
 class Frontier:
     """Optional dated Claude Messages adapter. Only explicitly configured deployments call it."""
 
