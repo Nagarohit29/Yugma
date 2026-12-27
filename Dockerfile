@@ -15,8 +15,8 @@ FROM wolfi AS runtime
 # Assemble a shell-free root with signed libraries and their installed database.
 RUN apk --root /runtime --initdb --no-cache --no-scripts \
     --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
-    add wolfi-baselayout ca-certificates-bundle libseccomp libstdc++ openssl-4.0-libssl \
-        libexpat1 libffi libbz2-1 libuuid xz zlib gdbm mpdecimal readline ncurses
+    add ca-certificates-bundle gdbm libbz2-1 libexpat1 libffi libseccomp libstdc++ libuuid \
+        mpdecimal ncurses openssl-4.0-libssl readline wolfi-baselayout xz zlib
 
 FROM scratch
 COPY --from=runtime /runtime/ /
