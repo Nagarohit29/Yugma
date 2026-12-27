@@ -23,12 +23,13 @@ from pymysql.err import IntegrityError
 
 from app.database import database
 
-router = APIRouter(
-    responses={
-        429: {"description": "Rate limit exceeded"},
-        503: {"description": "Service temporarily unavailable. Retry after the indicated delay."},
-    }
-)
+router = APIRouter(responses={429: {"description": "Rate limit exceeded"}})
+PASSWORD_BUSY = {
+    "description": "Password processing is busy.",
+    "headers": {
+        "Retry-After": {"description": "Seconds before retrying", "schema": {"type": "integer"}}
+    },
+}
 
 
 class RateLimitExceeded(Exception):
@@ -293,7 +294,7 @@ def verify_signup(db, email, token):
         raise HTTPException(400, INVALID_SIGNUP)
 
 
-@router.post("/signup", responses={400: {"description": "Invalid signup link"}})
+@router.post("/signup", responses={400: {"description": "Invalid signup link"}, 503: PASSWORD_BUSY})
 def signup(body: Signup, response: Response):
     consume("registrations", 20, 4)
     email = body.email.lower()
@@ -323,7 +324,7 @@ def read_user(db, uid):
     return db.execute("SELECT * FROM users WHERE id=%s", (uid,)).fetchone()
 
 
-@router.post("/login", responses={401: {"description": "Invalid credentials"}})
+@router.post("/login", responses={401: {"description": "Invalid credentials"}, 503: PASSWORD_BUSY})
 def login(body: Login, response: Response):
     email = body.email.lower()
     consume("logins", 50, 30)
@@ -378,7 +379,11 @@ def delete_account(body: Deletion, response: Response, user=Depends(current)):
 
 @router.post(
     "/password",
-    responses={400: {"description": "Invalid current password"}, 409: {"description": "Stale account"}},
+    responses={
+        400: {"description": "Invalid current password"},
+        409: {"description": "Stale account"},
+        503: PASSWORD_BUSY,
+    },
 )
 def password(body: Change, response: Response, user=Depends(current)):
     consume("password" + str(user["id"]), 5, 1)
@@ -435,7 +440,7 @@ def forgot(body: Email, tasks: BackgroundTasks):
     return {"ok": True}
 
 
-@router.post("/reset", responses={400: {"description": "Invalid reset link"}})
+@router.post("/reset", responses={400: {"description": "Invalid reset link"}, 503: PASSWORD_BUSY})
 def reset(body: Reset):
     consume("resets", 15, 3)
     with database() as db:
