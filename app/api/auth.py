@@ -90,7 +90,7 @@ def password_policy(value: SecretStr) -> SecretStr:
         "abcdefghijklmno",
     }
     if (
-        len(text) < 6
+        len(text) < 8
         or len(text) > 128
         or folded.rstrip("0123456789") in common
         or folded in "1234567890" * 14
@@ -110,6 +110,7 @@ class Email(BaseModel):
 
 
 class Login(Email):
+    # Older accounts can still authenticate with their original password.
     password: SecretStr = Field(min_length=6, max_length=128)
 
 

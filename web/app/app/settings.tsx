@@ -102,14 +102,14 @@ export default function Settings({
               required
               type="password"
               autoComplete="new-password"
-              minLength={6}
-              placeholder="At least 6 characters"
+              minLength={8}
+              placeholder="At least 8 characters"
               maxLength={128}
               name="password"
               aria-describedby="password-rule"
             />
             <small id="password-rule">
-              Use 6 to 128 characters. Avoid your current and last three
+              Use 8 to 128 characters. Avoid your current and last three
               passwords.
             </small>
           </label>

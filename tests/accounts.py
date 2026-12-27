@@ -162,7 +162,7 @@ def password_history(client):
             assert "last three" in refusal.json()["detail"]
         assert records() == before
         assert client.get("me").is_success
-        fifth = secrets.token_hex(2) + "G!"
+        fifth = secrets.token_hex(3) + "G!"
         assert redeem(fifth).is_success
         assert redeem(initial).status_code == 400
     assert client.get("me").status_code == 401

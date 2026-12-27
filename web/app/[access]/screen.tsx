@@ -212,10 +212,10 @@ export default function Access({
                 required
                 type="password"
                 name="password"
-                minLength={6}
+                minLength={login ? 6 : 8}
                 maxLength={128}
                 autoComplete={login ? "current-password" : "new-password"}
-                placeholder={login ? "••••••••" : "At least 6 characters"}
+                placeholder={login ? "••••••••" : "At least 8 characters"}
               />
             </label>
           )}
@@ -227,7 +227,7 @@ export default function Access({
                 name="confirm"
                 autoComplete="new-password"
                 required
-                minLength={6}
+                minLength={8}
                 maxLength={128}
               />
             </label>

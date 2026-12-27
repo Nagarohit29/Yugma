@@ -70,7 +70,7 @@ async function checkSettings(page, password) {
   await field.fill(password);
   await button(page, "Save changes").click();
   await page.getByText(/Choose a password different/).waitFor();
-  const next = randomBytes(2).toString("hex") + "G!";
+  const next = randomBytes(3).toString("hex") + "G!";
   await field.fill(next.slice(1));
   assert.ok(await field.evaluate((el) => el.validity.tooShort));
   await field.fill(next);
