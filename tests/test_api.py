@@ -173,6 +173,32 @@ def test_password_policy_and_legacy_login(api):
     assert auth.Change(current=secrets.token_urlsafe(), password=secrets.token_hex(8))
 
 
+def test_change_errors_identify_the_field_without_echoing_credentials(api, monkeypatch):
+    client, auth, main = api
+    current = secrets.token_urlsafe(20)
+    proposed = secrets.token_urlsafe(20)
+    user = {"id": uuid4(), "revision": 1, "password_hash": auth.HASH.hash(current)}
+    monkeypatch.setitem(main.app.dependency_overrides, auth.current, lambda: user)
+    monkeypatch.setattr(auth, "consume", MagicMock())
+    database = MagicMock()
+    monkeypatch.setattr(auth, "database", database)
+    db = database.return_value.__enter__.return_value
+    db.execute.return_value.fetchone.return_value = user
+    db.execute.return_value.fetchall.return_value = []
+    for entered, new, status, field, message in (
+        (current[:7], proposed, 400, "current", "current password is incorrect"),
+        (current, current, 400, "password", "last three"),
+        (current, proposed[:7], 422, "password", "8 to 128"),
+    ):
+        response = client.post("/api/password", json={"current": entered, "password": new})
+        assert response.status_code == status
+        assert response.json()["field"] == field
+        assert message in response.json()["detail"]
+        assert entered not in response.text and new not in response.text
+        assert response.headers["cache-control"] == "no-store"
+    assert all(sql.args[0].startswith("SELECT") for sql in db.execute.call_args_list)
+
+
 def test_shared_password_limit(api, monkeypatch):
     _, auth, _ = api
     from threading import BoundedSemaphore

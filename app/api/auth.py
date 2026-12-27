@@ -32,6 +32,12 @@ PASSWORD_BUSY = {
 }
 
 
+class PasswordError(Exception):
+    def __init__(self, field: Literal["current", "password"], message: str):
+        self.field = field
+        super().__init__(message)
+
+
 class RateLimitExceeded(Exception):
     """Shared token bucket is empty."""
 
@@ -387,8 +393,8 @@ def rotate_password(db, user, password):
         (uid,),
     ).fetchall()
     if any(password_ok(entry, password) for entry in (user, *previous)):
-        raise HTTPException(
-            400, "Choose a password different from your current and last three passwords."
+        raise PasswordError(
+            "password", "Choose a password different from your current and last three passwords."
         )
 
     new_hash = password_work(HASH.hash, password.get_secret_value())
@@ -420,7 +426,7 @@ def rotate_password(db, user, password):
 def password(body: Change, response: Response, user=Depends(current)):
     consume("password" + str(user["id"]), 5, 1)
     if not password_ok(user, body.current):
-        raise HTTPException(400, "Check your current password.")
+        raise PasswordError("current", "Your current password is incorrect.")
     with database() as db:
         locked = db.execute(
             """SELECT id,revision,password_hash FROM users WHERE id=%s AND revision=%s

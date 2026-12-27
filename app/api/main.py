@@ -14,7 +14,17 @@ from app.agents.bank import HOLDOUT, difficulty, fingerprint
 from app.agents.client import tools, trace
 from app.agents.graph import run
 from app.agents.understanding import STARTERS
-from app.api.auth import ORIGIN, SECRET, SECURE, RateLimitExceeded, consume, current, database, router
+from app.api.auth import (
+    ORIGIN,
+    SECRET,
+    SECURE,
+    PasswordError,
+    RateLimitExceeded,
+    consume,
+    current,
+    database,
+    router,
+)
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
@@ -50,11 +60,20 @@ async def throttled(request, exc: RateLimitExceeded):
     )
 
 
+@app.exception_handler(PasswordError)
+async def password_error(request, exc: PasswordError):
+    return JSONResponse({"detail": str(exc), "field": exc.field}, 400)
+
+
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
     if any(err["type"] == "weak_password" for err in exc.errors()):
         return JSONResponse(
-            {"detail": "Use 8 to 128 characters and avoid common or repeated passwords."}, 422
+            {
+                "detail": "Use 8 to 128 characters and avoid common or repeated passwords.",
+                "field": "password",
+            },
+            422,
         )
     return JSONResponse({"detail": "Please check the required fields and their length."}, 422)
 

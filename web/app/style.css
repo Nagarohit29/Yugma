@@ -12,6 +12,7 @@
   --blue: #1c7293;
   --orange: #e8734a;
   --good: #23775d;
+  --error: #b12c35;
   --hover: #eff4f7;
   --card: #fff;
   --code: #fbfcfd;
@@ -32,6 +33,7 @@
   --blue: #3fb4d6;
   --orange: #f0895e;
   --good: #4fc79a;
+  --error: #ff9c9c;
   --hover: #21242b;
   --card: #1a1d23;
   --code: #101217;
@@ -204,6 +206,7 @@ a:focus-visible {
 .access,
 .fields,
 .fields label,
+.password-field,
 .conversation,
 .turn,
 .answer,
@@ -361,7 +364,8 @@ a:focus-visible {
 .fields {
   gap: 14px;
 }
-.fields label {
+.fields label,
+.password-field {
   gap: 6px;
   text-align: left;
   font-size: 13px;
@@ -374,6 +378,42 @@ a:focus-visible {
   font-weight: 400;
   color: var(--ink);
   width: 100%;
+}
+.password-field {
+  scroll-margin-block: 16px;
+  line-height: 1.4;
+}
+.password-control {
+  position: relative;
+}
+.password-control input {
+  min-height: 46px;
+  padding-inline-end: 48px;
+}
+.password-control input::-ms-reveal {
+  display: none;
+}
+.password-control input[aria-invalid] {
+  border-color: var(--error);
+  outline-color: var(--error);
+}
+.password-control button {
+  position: absolute;
+  inset-inline-end: 1px;
+  inset-block: 1px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  border-radius: 8px;
+  color: var(--sub);
+  outline-offset: -3px;
+}
+.password-control button:hover {
+  color: var(--blue);
+  background: var(--hover);
+}
+.security output {
+  color: var(--good);
 }
 .pair {
   display: grid;
@@ -410,9 +450,11 @@ a:focus-visible {
   font-size: 13.5px;
   color: var(--dim);
 }
-.access .note,
-[role="alert"] {
+.access .note {
   color: #bc522a;
+}
+[role="alert"] {
+  color: var(--error);
 }
 .workspace {
   display: flex;
@@ -1224,11 +1266,7 @@ tr:hover td {
 }
 .chat-actions button.danger:not(.btn),
 .settings .btn.danger {
-  color: #b12c35;
-}
-.dark .chat-actions button.danger:not(.btn),
-.dark .settings .btn.danger {
-  color: #ff9c9c;
+  color: var(--error);
 }
 .deletion {
   border-top: 1px solid var(--line);

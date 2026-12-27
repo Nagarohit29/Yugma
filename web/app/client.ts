@@ -63,6 +63,14 @@ export type Overview = {
   starters: string[];
   frontier: boolean;
 };
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly field?: string,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   path: string,
   body?: unknown,
@@ -78,6 +86,9 @@ export async function api<T>(
     window.location.replace("/login");
   const data = await response.json().catch(() => ({}));
   if (!response.ok)
-    throw new Error(data.detail || "Unable to complete the request.");
+    throw new ApiError(
+      data.detail || "Unable to complete the request.",
+      data.field,
+    );
   return data;
 }

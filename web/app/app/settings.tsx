@@ -2,7 +2,26 @@
 import { useState, type FormEvent } from "react";
 import { LogOut } from "lucide-react";
 import { DeleteAccount } from "./dialog";
-import { api, languages, type User } from "../client";
+import { api, ApiError, languages, type User } from "../client";
+import { PasswordField } from "../password-field";
+
+async function changePassword(form: FormData) {
+  const current = String(form.get("current") ?? "");
+  const password = String(form.get("password") ?? "");
+  if (!current) throw new ApiError("Enter your current password.", "current");
+  if (current === password)
+    throw new ApiError(
+      "Your new password must be different from your current password.",
+      "password",
+    );
+  if ([...password].length < 8)
+    throw new ApiError(
+      "Use at least 8 characters for your new password.",
+      "password",
+    );
+  await api("password", { current, password });
+}
+
 export function Avatar({ user }: Readonly<{ user: User }>) {
   return (
     <span className="avatar">
@@ -20,6 +39,14 @@ export default function Settings({
   const [edit, setEdit] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<ApiError>();
+  const [changed, setChanged] = useState(false);
+  function editForm(name: string) {
+    setMessage("");
+    setChanged(false);
+    setPasswordError(undefined);
+    setEdit(name);
+  }
   async function update(change: Partial<User>) {
     setBusy(true);
     setMessage("");
@@ -35,16 +62,21 @@ export default function Settings({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const values = Object.fromEntries(new FormData(e.currentTarget));
-    if (edit === "profile") return update(values);
+    if (busy) return;
+    const values = new FormData(e.currentTarget);
+    if (edit === "profile") return update(Object.fromEntries(values));
     setBusy(true);
-    setMessage("");
+    setPasswordError(undefined);
     try {
-      await api("password", values);
+      await changePassword(values);
       setEdit("");
-      setMessage("Password changed. Other sessions were signed out.");
+      setChanged(true);
     } catch (err) {
-      setMessage((err as Error).message);
+      setPasswordError(
+        err instanceof ApiError
+          ? err
+          : new ApiError("Unable to change your password. Please try again."),
+      );
     } finally {
       setBusy(false);
     }
@@ -63,7 +95,13 @@ export default function Settings({
     }
   }
   const form = (
-    <form onSubmit={submit} className="fields">
+    <form
+      method="post"
+      onSubmit={submit}
+      noValidate={edit === "password"}
+      onInput={() => setPasswordError(undefined)}
+      className="fields"
+    >
       {edit === "profile" ? (
         <>
           <label>
@@ -87,32 +125,29 @@ export default function Settings({
         </>
       ) : (
         <>
-          <label>
-            <span>Current password</span>
-            <input
-              required
-              type="password"
-              autoComplete="current-password"
-              name="current"
-            />
-          </label>
-          <label>
-            <span>New password</span>
-            <input
-              required
-              type="password"
-              autoComplete="new-password"
-              minLength={8}
-              placeholder="At least 8 characters"
-              maxLength={128}
-              name="password"
-              aria-describedby="password-rule"
-            />
-            <small id="password-rule">
-              Use 8 to 128 characters. Avoid your current and last three
-              passwords.
-            </small>
-          </label>
+          <PasswordField
+            label="Current password"
+            name="current"
+            autoComplete="current-password"
+            error={
+              passwordError?.field === "current"
+                ? passwordError.message
+                : undefined
+            }
+          />
+          <PasswordField
+            label="New password"
+            placeholder="At least 8 characters"
+            hint="Use 8 to 128 characters. Avoid your current and last three passwords."
+            error={
+              passwordError?.field === "password"
+                ? passwordError.message
+                : undefined
+            }
+          />
+          {passwordError && !passwordError.field && (
+            <span role="alert">{passwordError.message}</span>
+          )}
         </>
       )}
       <div className="actions">
@@ -122,7 +157,8 @@ export default function Settings({
         <button
           className="btn outline"
           type="button"
-          onClick={() => setEdit("")}
+          disabled={busy}
+          onClick={() => editForm("")}
         >
           Cancel
         </button>
@@ -146,7 +182,11 @@ export default function Settings({
               </strong>
               <small>{user.email}</small>
             </div>
-            <button className="btn outline" onClick={() => setEdit("profile")}>
+            <button
+              className="btn outline"
+              disabled={busy}
+              onClick={() => editForm("profile")}
+            >
               Edit profile
             </button>
           </div>
@@ -210,7 +250,8 @@ export default function Settings({
               <span>Password</span>
               <button
                 className="btn outline"
-                onClick={() => setEdit("password")}
+                disabled={busy}
+                onClick={() => editForm("password")}
               >
                 Change password
               </button>
@@ -219,6 +260,9 @@ export default function Settings({
             <small>Google manages your sign-in and password.</small>
           )}
           {edit === "password" && form}
+          {changed && (
+            <output>Password changed. Other sessions were signed out.</output>
+          )}
           <div className="spread">
             <span>
               Current session<small>Sign out on this device.</small>

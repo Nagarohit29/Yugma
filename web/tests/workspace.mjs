@@ -8,6 +8,46 @@ const productQuestion = "Top 5 products in 2018";
 const verified = "Verified — both paths agree";
 const button = (scope, name) =>
   scope.getByRole("button", { name, exact: true });
+const passwordBox = (page, name) => page.getByLabel(name, { exact: true });
+
+async function checkToggle(page, label, value) {
+  const input = passwordBox(page, label);
+  const show = button(page, "Show " + label.toLowerCase());
+  assert.equal(await input.getAttribute("type"), "password");
+  assert.equal(
+    await show.getAttribute("aria-controls"),
+    await input.getAttribute("id"),
+  );
+  assert.equal(await show.getAttribute("type"), "button");
+  const box = await show.boundingBox();
+  assert.ok(box.width >= 44 && box.height >= 44);
+  await input.fill(value);
+  await show.click();
+  assert.equal(await input.getAttribute("type"), "text");
+  assert.ok((await input.inputValue()) === value);
+  await button(page, "Hide " + label.toLowerCase()).press("Enter");
+  assert.equal(await input.getAttribute("type"), "password");
+  assert.ok((await input.inputValue()) === value);
+  return input;
+}
+
+async function checkPasswordError(page, input, text) {
+  await button(page, "Save changes").click();
+  const alert = page
+    .locator(".security")
+    .getByRole("alert")
+    .filter({ hasText: text });
+  await alert.waitFor();
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  assert.equal(
+    await input.getAttribute("aria-describedby"),
+    await alert.getAttribute("id"),
+  );
+  await page.locator('.security input[aria-invalid="true"]:focus').waitFor();
+  const box = await alert.boundingBox();
+  const main = await page.getByRole("main").boundingBox();
+  assert.ok(box.y >= main.y && box.y + box.height <= main.y + main.height);
+}
 
 async function signUp(page, email, password) {
   await page.goto(origin);
@@ -15,7 +55,7 @@ async function signUp(page, email, password) {
   await page.getByLabel("First name").fill("Test");
   await page.getByLabel("Last name").fill("User");
   await page.getByLabel("Work email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await checkToggle(page, "Password", password);
   await page.getByRole("checkbox").check();
   await button(page, "Create account").click();
   await page.waitForURL(origin + "/app");
@@ -65,19 +105,40 @@ async function checkSettings(page, password) {
   await page.getByRole("switch").click();
   await page.getByRole("switch", { checked: false }).waitFor();
   await button(page, "Change password").click();
-  await page.getByLabel("Current password").fill(password);
-  const field = page.getByLabel("New password");
+  const current = await checkToggle(
+    page,
+    "Current password",
+    password.slice(0, 7),
+  );
+  const field = await checkToggle(
+    page,
+    "New password",
+    randomBytes(4).toString("hex") + "G!",
+  );
+  await button(page, "Show current password").click();
+  assert.equal(await field.getAttribute("type"), "password");
+  await checkPasswordError(page, current, /current password is incorrect/);
+  assert.equal(await current.getAttribute("type"), "password");
+  await current.fill(password);
+  assert.equal(await page.locator(".security").getByRole("alert").count(), 0);
   await field.fill(password);
-  await button(page, "Save changes").click();
-  await page.getByText(/Choose a password different/).waitFor();
+  await checkPasswordError(page, field, /different from your current password/);
   const next = randomBytes(3).toString("hex") + "G!";
   await field.fill(next.slice(1));
   assert.ok(await field.evaluate((el) => el.validity.tooShort));
+  await checkPasswordError(page, field, /at least 8 characters/);
   await field.fill(next);
   await button(page, "Save changes").click();
   await page
+    .locator(".security")
     .getByText("Password changed. Other sessions were signed out.")
     .waitFor();
+  await button(page, "Change password").click();
+  await current.fill(next);
+  await field.fill(password);
+  await checkPasswordError(page, field, /last three passwords/);
+  await button(page, "Cancel").click();
+  assert.equal(await page.locator(".security").getByRole("alert").count(), 0);
   const logout = button(page, "Log out");
   assert.ok((await logout.boundingBox()).height >= 44);
   await logout.focus();
@@ -90,7 +151,7 @@ async function checkSettings(page, password) {
 async function mobileSignIn(page, email, password) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await checkToggle(page, "Password", password);
   await button(page, "Log in").click();
   await button(page, "Open menu").click();
   await button(page, "Dashboard").click();
@@ -191,12 +252,51 @@ test("Signup requests only an address and consumes the email fragment privately"
   await page.getByLabel("Work email").fill(email);
   await page.getByLabel("First name").fill("Test");
   await page.getByLabel("Last name").fill("User");
-  await page.getByLabel("Password").fill(randomBytes(24).toString("base64url"));
+  await checkToggle(page, "Password", randomBytes(24).toString("base64url"));
   await page.getByRole("checkbox").check();
   await button(page, "Create account").click();
   await page.waitForURL(origin + "/app");
   assert.equal(requests[1].token, token);
   assert.equal(requests[1].email, email);
+});
+
+test("Recovery asks for email first and reveals each reset field independently", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 } });
+  await page.route(origin + "/api/options", (route) =>
+    route.fulfill({
+      json: { mail: true, google: false, sample_signup: false },
+    }),
+  );
+  await page.goto(origin + "/forgot");
+  await button(page, "Send reset link").waitFor();
+  assert.equal(await page.locator(".password-control").count(), 0);
+  const token = randomBytes(40).toString("base64url");
+  const password = randomBytes(18).toString("hex");
+  const requests = [];
+  await page.route(origin + "/api/reset", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto(origin + "/reset#" + token);
+  await page.waitForURL(origin + "/reset");
+  const first = await checkToggle(page, "New password", password);
+  const confirm = await checkToggle(
+    page,
+    "Confirm password",
+    password.slice(1),
+  );
+  await button(page, "Show confirm password").click();
+  assert.equal(await first.getAttribute("type"), "password");
+  await button(page, "Save password").click();
+  await page.getByText("The passwords do not match.").waitFor();
+  assert.equal(requests.length, 0);
+  assert.equal(await confirm.getAttribute("type"), "password");
+  await confirm.fill(password);
+  await button(page, "Save password").click();
+  await page.waitForURL(origin + "/login?reset=done");
+  assert.deepEqual(requests, [{ password, token }]);
 });
 
 test("Google sign-in shows the local logo and respects signup consent", async (t) => {

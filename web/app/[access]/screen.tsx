@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { api, languages } from "../client";
 import { Brand } from "../brand";
+import { PasswordField } from "../password-field";
 const titles: Record<string, string[]> = {
   signup: [
     "Create your account",
@@ -157,7 +158,7 @@ export default function Access({
   return (
     <main className="auth">
       <Brand />
-      <form className={"access " + mode} onSubmit={submit}>
+      <form className={"access " + mode} method="post" onSubmit={submit}>
         <header>
           <h1>{title}</h1>
           <p>
@@ -204,33 +205,16 @@ export default function Access({
             </label>
           )}
           {mode !== "forgot" && !requestLink && (
-            <label>
-              <span className="spread">
-                Password{login && <Link href="/forgot">Forgot?</Link>}
-              </span>
-              <input
-                required
-                type="password"
-                name="password"
-                minLength={login ? 6 : 8}
-                maxLength={128}
-                autoComplete={login ? "current-password" : "new-password"}
-                placeholder={login ? "••••••••" : "At least 8 characters"}
-              />
-            </label>
+            <PasswordField
+              label={mode === "reset" ? "New password" : "Password"}
+              minLength={login ? 6 : 8}
+              autoComplete={login ? "current-password" : "new-password"}
+              placeholder={login ? "••••••••" : "At least 8 characters"}
+              action={login && <Link href="/forgot">Forgot?</Link>}
+            />
           )}
           {mode === "reset" && (
-            <label>
-              <span>Confirm password</span>
-              <input
-                type="password"
-                name="confirm"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                maxLength={128}
-              />
-            </label>
+            <PasswordField label="Confirm password" name="confirm" />
           )}
           {signup && !requestLink && (
             <label>
