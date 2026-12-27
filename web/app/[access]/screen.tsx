@@ -12,7 +12,7 @@ const titles: Record<string, string[]> = {
   login: ["Welcome back", "Log in to ask your data a question.", "Log in"],
   forgot: [
     "Forgot password?",
-    "Enter the email you used to sign up.",
+    "Enter the email you used to create your Yugma password.",
     "Send reset link",
   ],
   reset: ["Reset password", "Choose a new password.", "Save password"],
@@ -175,6 +175,12 @@ export default function Access({
           </label>
         )}
         {mode === "reset" && <Link href="/forgot">Request a new link</Link>}
+        {mode === "forgot" && (
+          <p>
+            Signed up with Google? <Link href="/login">Return to login</Link>{" "}
+            and choose Continue with Google.
+          </p>
+        )}
         {note && <output className="note">{note}</output>}
         {mode === "forgot" && !options.mail ? (
           <p>

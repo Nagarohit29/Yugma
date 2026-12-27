@@ -40,9 +40,13 @@ async def guard(request: Request, call_next):
 
 
 @app.exception_handler(RateLimitExceeded)
-async def throttled(request, exc):
+async def throttled(request, exc: RateLimitExceeded):
+    seconds = exc.retry_after
+    unit = "second" if seconds == 1 else "seconds"
     return JSONResponse(
-        {"detail": "Please wait a moment before trying again."}, 429, headers={"Retry-After": "30"}
+        {"detail": f"Please wait {seconds} {unit} before trying again."},
+        429,
+        headers={"Retry-After": str(seconds)},
     )
 
 

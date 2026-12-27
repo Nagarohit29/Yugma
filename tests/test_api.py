@@ -60,19 +60,33 @@ def test_session_cookie(api, monkeypatch):
     assert client.get("/api/me").status_code == 401
 
 
-def test_throttling(api, monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "balances", "seconds"),
+    [
+        ("login", [(0, 0)], 2),
+        ("login", [(1, 0), (0, 0)], 30),
+        ("forgot", [(1, 0), (0, 0)], 300),
+        ("forgot", [(1, 0), (0.5, 34.25)], 116),
+        ("forgot", [(1, 0), (0, 299.9)], 1),
+    ],
+)
+def test_throttling(api, monkeypatch, path, balances, seconds):
     client, auth, _ = api
     connection = MagicMock()
-    connection.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = {
-        "tokens": 0,
-        "elapsed": 0,
-    }
+    db = connection.return_value.__enter__.return_value
+    db.execute.return_value.fetchone.side_effect = [
+        {"tokens": tokens, "elapsed": elapsed} for tokens, elapsed in balances
+    ]
     monkeypatch.setattr(auth, "database", connection)
-    response = client.post(
-        "/api/login", json={"email": "test@example.org", "password": secrets.token_urlsafe(20)}
-    )
+    monkeypatch.setattr(auth, "MAIL", True)
+    body = {"email": "test@example.org"}
+    if path == "login":
+        body["password"] = secrets.token_urlsafe(20)
+    response = client.post("/api/" + path, json=body)
     assert response.status_code == 429
-    assert response.headers["retry-after"] == "30"
+    assert response.headers["retry-after"] == str(seconds)
+    assert str(seconds) in response.json()["detail"]
+    assert body["email"] not in response.text
 
 
 def test_mail_requires_verified_tls(api, monkeypatch):

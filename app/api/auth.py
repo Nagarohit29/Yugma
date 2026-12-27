@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 import secrets
 import smtplib
@@ -25,6 +26,10 @@ router = APIRouter(responses={429: {"description": "Rate limit exceeded"}})
 
 class RateLimitExceeded(Exception):
     """Shared token bucket is empty."""
+
+    def __init__(self, retry_after: int):
+        self.retry_after = retry_after
+        super().__init__(retry_after)
 
 
 ORIGIN = os.getenv("PUBLIC_ORIGIN", "http://localhost:3000").rstrip("/")
@@ -111,7 +116,7 @@ def consume(key, capacity, per_minute):
         ).fetchone()
         balance = min(capacity, row["tokens"] + float(row["elapsed"]) * per_minute / 60)
         if balance < 1:
-            raise RateLimitExceeded
+            raise RateLimitExceeded(math.ceil((1 - balance) * 60 / per_minute))
         db.execute(
             "UPDATE buckets SET tokens=%s,updated_at=NOW(6) WHERE bucket_key=%s", (balance - 1, key)
         )
