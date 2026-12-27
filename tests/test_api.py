@@ -194,7 +194,8 @@ def test_change_errors_identify_the_field_without_echoing_credentials(api, monke
         assert response.status_code == status
         assert response.json()["field"] == field
         assert message in response.json()["detail"]
-        assert entered not in response.text and new not in response.text
+        assert entered not in response.text
+        assert new not in response.text
         assert response.headers["cache-control"] == "no-store"
     assert all(sql.args[0].startswith("SELECT") for sql in db.execute.call_args_list)
 

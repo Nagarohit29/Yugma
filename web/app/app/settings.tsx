@@ -6,15 +6,16 @@ import { api, ApiError, languages, type User } from "../client";
 import { PasswordField } from "../password-field";
 
 async function changePassword(form: FormData) {
-  const current = String(form.get("current") ?? "");
-  const password = String(form.get("password") ?? "");
-  if (!current) throw new ApiError("Enter your current password.", "current");
+  const current = form.get("current");
+  const password = form.get("password");
+  if (typeof current !== "string" || !current)
+    throw new ApiError("Enter your current password.", "current");
   if (current === password)
     throw new ApiError(
       "Your new password must be different from your current password.",
       "password",
     );
-  if ([...password].length < 8)
+  if (typeof password !== "string" || [...password].length < 8)
     throw new ApiError(
       "Use at least 8 characters for your new password.",
       "password",
