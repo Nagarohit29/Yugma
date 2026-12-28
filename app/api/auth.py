@@ -172,9 +172,12 @@ def consume(key, capacity, per_minute):
                          FROM buckets WHERE bucket_key=%s FOR UPDATE""",
             (key,),
         ).fetchone()
-        balance = min(capacity, row["tokens"] + float(row["elapsed"]) * per_minute / 60)
+        elapsed = float(row["elapsed"])
+        balance = min(capacity, row["tokens"] + elapsed * per_minute / 60)
         if balance < 1:
-            raise RateLimitExceeded(math.ceil((1 - balance) * 60 / per_minute))
+            # Match MySQL's microsecond precision before rounding up to whole seconds.
+            wait = (1 - row["tokens"]) * 60 / per_minute - elapsed
+            raise RateLimitExceeded(max(1, math.ceil(round(wait, 6))))
         db.execute(
             "UPDATE buckets SET tokens=%s,updated_at=NOW(6) WHERE bucket_key=%s", (balance - 1, key)
         )

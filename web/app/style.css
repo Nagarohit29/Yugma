@@ -415,6 +415,9 @@ a:focus-visible {
 .security output {
   color: var(--good);
 }
+.security button[type="submit"] {
+  scroll-margin-block: 16px;
+}
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;

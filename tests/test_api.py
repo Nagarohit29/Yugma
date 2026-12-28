@@ -200,6 +200,28 @@ def test_change_errors_identify_the_field_without_echoing_credentials(api, monke
     assert all(sql.args[0].startswith("SELECT") for sql in db.execute.call_args_list)
 
 
+@pytest.mark.parametrize(("elapsed", "delay"), [(4.999999, 41), (5, 40), (5.000001, 40)])
+def test_password_retry_stops_before_checking_or_changing_credentials(api, monkeypatch, elapsed, delay):
+    client, auth, main = api
+    monkeypatch.setitem(main.app.dependency_overrides, auth.current, lambda: {"id": uuid4()})
+    connection = MagicMock()
+    db = connection.return_value.__enter__.return_value
+    db.execute.return_value.fetchone.return_value = {"tokens": 0.25, "elapsed": elapsed}
+    monkeypatch.setattr(auth, "database", connection)
+    check = MagicMock()
+    rotate = MagicMock()
+    monkeypatch.setattr(auth, "password_ok", check)
+    monkeypatch.setattr(auth, "rotate_password", rotate)
+    response = client.post(
+        "/api/password",
+        json={"current": secrets.token_urlsafe(20), "password": secrets.token_urlsafe(20)},
+    )
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == str(delay)
+    check.assert_not_called()
+    rotate.assert_not_called()
+
+
 def test_shared_password_limit(api, monkeypatch):
     _, auth, _ = api
     from threading import BoundedSemaphore

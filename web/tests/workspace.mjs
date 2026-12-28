@@ -93,6 +93,43 @@ async function checkAnswer(page) {
   assert.equal(await main.getByRole("article").count(), 2);
 }
 
+async function checkPasswordWait(page) {
+  const section = page.locator(".security");
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.route(
+    origin + "/api/password",
+    (route) =>
+      route.fulfill({
+        status: 429,
+        headers: { "Retry-After": "4" },
+        json: { detail: "Please wait 4 seconds before trying again." },
+      }),
+    { times: 1 },
+  );
+  const save = button(section, "Save changes");
+  await save.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  await save.click();
+  const alert = section.getByRole("alert");
+  await alert.filter({ hasText: "Your password has not changed." }).waitFor();
+  const retry = section.getByRole("button", { name: /Try again in [1-4]s/ });
+  assert.ok(await retry.isDisabled());
+  await page.waitForFunction(
+    () => {
+      const button = document.querySelector('.security button[type="submit"]');
+      return (
+        button?.disabled && button.getBoundingClientRect().bottom <= innerHeight
+      );
+    },
+    undefined,
+    { timeout: 3500 },
+  );
+  await save.waitFor();
+  await page.setViewportSize(desktop);
+  assert.equal(await alert.count(), 0);
+  assert.equal(await section.locator("output").count(), 0);
+}
+
 async function checkSettings(page, password) {
   await button(page, "Dashboard").click();
   await button(page.getByRole("main"), productQuestion).click();
@@ -128,6 +165,7 @@ async function checkSettings(page, password) {
   assert.ok(await field.evaluate((el) => el.validity.tooShort));
   await checkPasswordError(page, field, /at least 8 characters/);
   await field.fill(next);
+  await checkPasswordWait(page);
   await button(page, "Save changes").click();
   await page
     .locator(".security")

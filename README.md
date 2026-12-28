@@ -54,6 +54,8 @@ Use the eye button in each password field to show or hide that entry. Passwords 
 
 Under **Settings → Security → Change password**, errors appear beside the affected field. Both Settings and Forgot password reject your current password and the previous three. For example, after A → B → C → D, A remains blocked. After switching to E, A is eligible again. Failed attempts do not advance history. The database keeps at most three previous Argon2 hashes per user. Deleting the account also deletes that history. Existing passwords still work, and history accumulates from the first change after the upgrade. Log out under **Settings → Security → Current session** to end just this session.
 
+If **Try again in …** appears, your password has not changed. Wait for **Save changes** to return, then submit again with the last password that worked. Yugma never retries automatically. A successful change closes the form and confirms that other sessions were signed out.
+
 **Google sign-in.** The [login](http://localhost:3000/login) and [signup](http://localhost:3000/signup) pages share the **Continue with Google** button. It displays Google's [official multicolor G](https://developers.google.com/identity/branding-guidelines) from a local asset. Signup requires accepting the terms before continuing to Google.
 
 Create a [Google OAuth web client](https://console.cloud.google.com/auth/clients) with the exact redirect URI `http://localhost:3000/api/google/callback`. If the app is in testing, add the intended test users. Keep the downloaded JSON outside the repository. With Yugma running, open PowerShell 7 in the project folder and run the following command using your downloaded file.

@@ -1,9 +1,26 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LogOut } from "lucide-react";
 import { DeleteAccount } from "./dialog";
 import { api, ApiError, languages, type User } from "../client";
 import { PasswordField } from "../password-field";
+
+function usePasswordRetry() {
+  const [retry, setRetry] = useState<{ until: number; seconds: number }>();
+  const until = retry?.until;
+  useEffect(() => {
+    if (!until) return;
+    const timer = window.setInterval(() => {
+      const seconds = Math.ceil((until - Date.now()) / 1000);
+      setRetry(seconds > 0 ? { until, seconds } : undefined);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [until]);
+  function start(seconds: number) {
+    setRetry({ until: Date.now() + seconds * 1000, seconds });
+  }
+  return { seconds: retry?.seconds ?? 0, start };
+}
 
 async function changePassword(form: FormData) {
   const current = form.get("current");
@@ -42,6 +59,12 @@ export default function Settings({
   const [busy, setBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<ApiError>();
   const [changed, setChanged] = useState(false);
+  const retry = usePasswordRetry();
+  const waiting = edit === "password" && retry.seconds > 0;
+  const submitButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (waiting) submitButton.current?.scrollIntoView({ block: "nearest" });
+  }, [waiting]);
   function editForm(name: string) {
     setMessage("");
     setChanged(false);
@@ -63,7 +86,7 @@ export default function Settings({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || waiting) return;
     const values = new FormData(e.currentTarget);
     if (edit === "profile") return update(Object.fromEntries(values));
     setBusy(true);
@@ -73,11 +96,13 @@ export default function Settings({
       setEdit("");
       setChanged(true);
     } catch (err) {
-      setPasswordError(
+      const error =
         err instanceof ApiError
           ? err
-          : new ApiError("Unable to change your password. Please try again."),
-      );
+          : new ApiError("Unable to change your password. Please try again.");
+      if (Number.isSafeInteger(error.retryAfter) && error.retryAfter > 0)
+        retry.start(error.retryAfter);
+      else setPasswordError(error);
     } finally {
       setBusy(false);
     }
@@ -149,11 +174,23 @@ export default function Settings({
           {passwordError && !passwordError.field && (
             <span role="alert">{passwordError.message}</span>
           )}
+          {waiting && (
+            <span role="alert" id="password-wait">
+              Too many attempts. Your password has not changed. Wait for the
+              timer to finish, then save again.
+            </span>
+          )}
         </>
       )}
       <div className="actions">
-        <button type="submit" className="btn" disabled={busy}>
-          Save changes
+        <button
+          ref={submitButton}
+          type="submit"
+          className="btn"
+          disabled={busy || waiting}
+          aria-describedby={waiting ? "password-wait" : undefined}
+        >
+          {waiting ? `Try again in ${retry.seconds}s` : "Save changes"}
         </button>
         <button
           className="btn outline"

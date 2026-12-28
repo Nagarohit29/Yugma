@@ -67,6 +67,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly field?: string,
+    readonly retryAfter = 0,
   ) {
     super(message);
   }
@@ -89,6 +90,7 @@ export async function api<T>(
     throw new ApiError(
       data.detail || "Unable to complete the request.",
       data.field,
+      response.status === 429 ? Number(response.headers.get("retry-after")) : 0,
     );
   return data;
 }
