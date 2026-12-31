@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!app/
+!app/**
+!mcp_server/
+!mcp_server/**
+!data/
+!data/scripts/
+!data/scripts/**
+!tests/
+!tests/**
+**/__pycache__/
+data/raw/
