@@ -74,7 +74,8 @@ def test_money_pairs_preserve_recorded_and_delivered_examples():
     bank = candidates()
     for recorded, delivered in [(46, 144), (81, 128), (117, 154)]:
         first, second = (bank[number - 1]["plan"] for number in (recorded, delivered))
-        assert first["measure"] == "item_value" and not first["status"]
+        assert first["measure"] == "item_value"
+        assert not first["status"]
         assert second == {**first, "measure": "revenue", "status": "delivered"}
         assert not reusable_example({**bank[recorded - 1], "plan": {**first, "measure": "revenue"}})
     assert bank[0]["plan"] == Plan("freight").example()["plan"]

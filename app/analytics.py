@@ -152,6 +152,16 @@ class Plan:
     def ranked(self):
         return bool(self.group) and self.measure != "reviews"
 
+    def sql_group(self):
+        if not self.group:
+            return ""
+        if self.group == "city":
+            return "CONCAT(customers.customer_city, ' (', customers.customer_state, ')')"
+        table, col = GROUPS[self.group]
+        if col == "date":
+            return f"LEFT(orders.date, {4 if self.group == 'year' else 7})"
+        return f"{table}.{col}"
+
     def sql(self, *, include_ties=False):
         source, value, op, _ = MEASURES[self.measure]
         _, joins = self.sources()
@@ -180,14 +190,7 @@ class Plan:
                 f", COUNT(*) OVER (ORDER BY {metric} DESC "
                 "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS last_peer"
             )
-        group = ""
-        if self.group:
-            table, col = GROUPS[self.group]
-            group = f"{table}.{col}"
-            if col == "date":
-                group = f"LEFT(orders.date, {4 if self.group == 'year' else 7})"
-            elif self.group == "city":
-                group = "CONCAT(customers.customer_city, ' (', customers.customer_state, ')')"
+        group = self.sql_group()
         lines = [
             f"SELECT {group + ' AS label, ' if group else ''}{aggregate}",
             f"FROM {source}",
@@ -296,18 +299,21 @@ class Plan:
             f"ties_omitted = 0 if remaining.empty else int(remaining.eq(values.iloc[{self.top - 1}]).sum())",
         ]
 
+    def python_group(self, lines):
+        if not self.group:
+            return "df"
+        if self.group == "city":
+            return "df.groupby(['customer_city', 'customer_state'], sort=True)"
+        col = GROUPS[self.group][1]
+        label = "df." + col
+        if col == "date":
+            label += f".str[:{4 if self.group == 'year' else 7}]"
+        lines.append(f"df['label'] = {label}")
+        return "df.groupby('label', sort=True)"
+
     def python_aggregate(self, lines, op, value, include_ties):
         args = "min_count=1" if op == "sum" else ""
-        target = "df"
-        if self.group == "city":
-            target = "df.groupby(['customer_city', 'customer_state'], sort=True)"
-        elif self.group:
-            col = GROUPS[self.group][1]
-            label = "df." + col
-            if col == "date":
-                label += f".str[:{4 if self.group == 'year' else 7}]"
-            lines.append(f"df['label'] = {label}")
-            target = "df.groupby('label', sort=True)"
+        target = self.python_group(lines)
         if self.shows_sample_size:
             result = f"{target}['{value}'].agg(value='mean', sample_size='count')"
         else:
@@ -367,23 +373,29 @@ def base_plans():
     return tuple(out)
 
 
-@cache
-def plans():
-    # Keep the review bank fixed while supporting date choices in the workspace.
+def canonical_plans():
     # Delivered items have a single canonical plan so compiled expressions stay unique.
-    supported = []
     for plan in base_plans():
         if plan.measure in DELIVERED_METRICS:
             if plan.status == "delivered":
                 continue
             if not plan.status and not (plan.measure == "item_value" and plan.group == "status"):
-                supported.append(replace(plan, measure=DELIVERED_METRICS[plan.measure]))
-        supported.append(plan)
+                yield replace(plan, measure=DELIVERED_METRICS[plan.measure])
+        yield plan
+
+
+@cache
+def plans():
+    # Keep the review bank fixed while supporting date choices in the workspace.
     extra = [Plan("reviews", "score", status=s, top=5) for s in SAMPLES["order_status"]]
     for year in ("", "2016", "2017", "2018"):
-        extra.append(Plan("reviews", "score", year, top=5))
-        extra.append(Plan("one_star", "category", year, top=5))
-        extra.append(Plan("bestsellers", "product", year, top=5))
+        extra.extend(
+            (
+                Plan("reviews", "score", year, top=5),
+                Plan("one_star", "category", year, top=5),
+                Plan("bestsellers", "product", year, top=5),
+            )
+        )
     for offset in range((LAST_SALE - FIRST_SALE).days + 1):
         day = FIRST_SALE + timedelta(days=offset)
         extra.append(Plan("bestsellers", "product", day.isoformat(), top=5))
@@ -393,7 +405,7 @@ def plans():
             for metric in PERIOD_METRICS:
                 extra.extend(Plan(metric, group, period) for group in ("", "state"))
             extra.append(Plan("bestsellers", "product", period, top=5))
-    return tuple(supported + extra)
+    return (*canonical_plans(), *extra)
 
 
 @cache

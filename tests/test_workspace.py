@@ -145,7 +145,8 @@ def test_review_score_distribution_keeps_empty_scores_and_counts_each_review():
         ("Review count by score for canceled orders", [1, 0, 0, 0, 1]),
     ]:
         plan = local_plan(question)
-        assert "AVG(" not in plan.sql() and "order_items" not in plan.sql()
+        assert "AVG(" not in plan.sql()
+        assert "order_items" not in plan.sql()
         assert calculate(plan, frames) == [
             {"label": str(score), "value": n} for score, n in enumerate(expected, 1)
         ]
@@ -169,7 +170,8 @@ def test_item_and_selling_prices_count_priced_lines_once():
     }
     item = local_plan("Average item price")
     selling = local_plan("Average selling price")
-    assert not item.status and "JOIN" not in item.sql()
+    assert not item.status
+    assert "JOIN" not in item.sql()
     assert "orders.order_status = 'delivered'" in selling.sql()
     assert "df.order_status == 'delivered'" in selling.python()
     assert calculate(item, frames) == [{"value": 78.0}]
@@ -219,7 +221,8 @@ def test_sold_and_ordered_units():
     }
     sold = local_plan("Units sold")
     ordered = local_plan("Units ordered")
-    assert sold.status == "delivered" and "orders.order_status = 'delivered'" in sold.sql()
+    assert sold.status == "delivered"
+    assert "orders.order_status = 'delivered'" in sold.sql()
     assert "JOIN" not in ordered.sql()
     assert calculate(sold, frames) == [{"value": 2}]
     assert calculate(ordered, frames) == [{"value": 4}]

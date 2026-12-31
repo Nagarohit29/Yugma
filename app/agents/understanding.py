@@ -5,6 +5,8 @@ from calendar import month_abbr, month_name
 
 from app.analytics import DELIVERED_METRICS, FIRST_SALE, LAST_SALE, PERIOD_METRICS, Plan, plans
 
+RECORDED_ITEM_VALUE = "recorded item value"
+
 ALIASES = {
     "orders": [
         "order count",
@@ -17,7 +19,7 @@ ALIASES = {
     "customers": ["unique customers", "customers", "how many customers", "total customers"],
     "revenue": ["revenue", "sales", "total sales", "total revenue", "gross revenue", "revenue in brl"],
     "item_value": [
-        "recorded item value",
+        RECORDED_ITEM_VALUE,
         "recorded item value in brl",
         "item value",
         "item value in brl",
@@ -71,12 +73,12 @@ for plan in plans():
         continue
     names = [name]
     if plan.measure == "item_value" and (plan.status or plan.group == "status"):
-        names.append(name.replace("recorded item value", "revenue"))
+        names.append(name.replace(RECORDED_ITEM_VALUE, "revenue"))
     if plan.measure in ("selling_price", "revenue", "delivered_freight"):
         previous = name.replace("selling price", "item price").replace("delivered shipping", "shipping")
         names.append(previous + " for delivered orders")
         if plan.measure == "revenue":
-            names.append(previous.replace("revenue", "recorded item value") + " for delivered orders")
+            names.append(previous.replace("revenue", RECORDED_ITEM_VALUE) + " for delivered orders")
     for alias in names:
         BY_NAME[alias] = plan
         BY_NAME[alias.replace(" in brl", "")] = plan
@@ -166,6 +168,17 @@ def scoped_measure(measure, group, status):
     return measure
 
 
+def popular_plan(text):
+    match = re.fullmatch(
+        r"top (1 |5 |10 )?(products?|categories|sellers?|states?)(?: in (201[678]))?", text
+    )
+    if not match:
+        return None
+    n, dim, year = match.groups()
+    group = "category" if dim == "categories" else dim.rstrip("s")
+    return Plan("revenue" if group == "state" else "units", group, year or "", top=int(n or 5))
+
+
 def local_plan(text):
     text = text.lower().strip(" .?!")
     if text in BY_NAME:
@@ -178,13 +191,8 @@ def local_plan(text):
     ranked = ranked_plan(text)
     if ranked in SUPPORTED:
         return ranked
-    popular = re.fullmatch(
-        r"top (1 |5 |10 )?(products?|categories|sellers?|states?)(?: in (201[678]))?", text
-    )
-    if popular:
-        n, dim, year = popular.groups()
-        group = "category" if dim == "categories" else dim.rstrip("s")
-        return Plan("revenue" if group == "state" else "units", group, year or "", top=int(n or 5))
+    if popular := popular_plan(text):
+        return popular
     for alias, measure in LOOKUP.items():
         if text != alias and not text.startswith((alias + " by ", alias + " in ", alias + " for ")):
             continue

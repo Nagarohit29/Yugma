@@ -77,13 +77,14 @@ function short(label = "") {
 
 const sampleWarningThreshold = 10;
 
+function sampleUnit(measure: string) {
+  if (measure === "late") return "eligible order";
+  if (measure === "rating") return "review";
+  return "priced item";
+}
+
 function sampleCount(n: number, measure: string) {
-  const unit =
-    measure === "late"
-      ? "eligible order"
-      : measure === "rating"
-        ? "review"
-        : "priced item";
+  const unit = sampleUnit(measure);
   return n.toLocaleString("en-US") + " " + unit + (n === 1 ? "" : "s");
 }
 
@@ -112,16 +113,17 @@ function sharedFirst(rows: Row[]) {
     : rows[0].value === rows[1].value;
 }
 
+function groupUnit(group: Part["group"]) {
+  if (group === "city and state") return "location";
+  if (group === "state") return "state";
+  return "group";
+}
+
 function tieNotice(rows: Row[], part: Part) {
   const last = rows.at(-1);
   const n = last?.ties_omitted;
   if (!last || !n) return "";
-  const unit =
-    part.group === "city and state"
-      ? "location"
-      : part.group === "state"
-        ? "state"
-        : "group";
+  const unit = groupUnit(part.group);
   const count =
     n.toLocaleString("en-US") + " more " + unit + (n === 1 ? "" : "s");
   const cutoff = value(last.value, part.measure);
