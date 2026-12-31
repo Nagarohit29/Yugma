@@ -12,6 +12,8 @@ export type Row = {
   label?: string;
   value: number | null;
   revenue?: number | null;
+  sample_size?: number;
+  ties_omitted?: number;
 };
 export type Part = {
   question: string;

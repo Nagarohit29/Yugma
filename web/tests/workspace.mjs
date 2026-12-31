@@ -6,6 +6,95 @@ import { chromium } from "playwright-core";
 const origin = "http://localhost:3000";
 const productQuestion = "Top 5 products in 2018";
 const verified = "Verified — both paths agree";
+
+test("Sample sizes and omitted ties stay visible in charts, tables and copies", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 820 } });
+  const id = randomUUID();
+  const question = "Average review score by state";
+  const rows = [
+    { label: "AC", value: 5, sample_size: 9 },
+    { label: "BA", value: 4.5, sample_size: 10, ties_omitted: 1 },
+  ];
+  const part = {
+    question,
+    measure: "rating",
+    group: "state",
+    period: "",
+    matched: true,
+    sql: rows,
+    python: rows,
+    sql_code: "",
+    python_code: "",
+  };
+  const result = {
+    parts: [part],
+    status: "Verified",
+    language: "English",
+    explanation: "",
+  };
+  await page.route(origin + "/api/me", (route) =>
+    route.fulfill({
+      json: {
+        first_name: "Test",
+        last_name: "User",
+        language: "English",
+        theme: "Light",
+        show_code: false,
+      },
+    }),
+  );
+  await page.route(origin + "/api/history", (route) =>
+    route.fulfill({
+      json: {
+        history: [],
+        chats: [],
+        starters: [],
+        stats: {},
+        frontier: false,
+      },
+    }),
+  );
+  await page.route(origin + "/api/history/" + id + "/thread", (route) =>
+    route.fulfill({
+      json: [{ id, thread_id: id, question, result, flagged: false }],
+    }),
+  );
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          window.testCopy = text;
+        },
+      },
+    });
+  });
+  await page.goto(origin + "/app#Chat/" + id);
+  const figure = page.locator("figure");
+  await figure.waitFor({ timeout: 10000 });
+  for (const view of ["Data", "Chart"]) {
+    assert.equal(await figure.locator(".sample").count(), 2);
+    assert.equal(await figure.locator(".small-sample").count(), 1);
+    assert.match(
+      await figure.locator(".small-sample").innerText(),
+      /9 reviews.*Small sample/,
+    );
+    assert.match(await figure.innerText(), /10 reviews/);
+    assert.match(
+      await figure.innerText(),
+      /1 more state tied at the cutoff of 4\.5/,
+    );
+    assert.match(await page.locator(".answer").innerText(), /ranked first/);
+    assert.ok(await figure.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await button(figure, view).click();
+  }
+  await button(page.locator(".answer footer"), "Copy").click();
+  const text = await page.evaluate(() => window.testCopy);
+  assert.match(text, /9 reviews.*Small sample/);
+  assert.match(text, /1 more state tied at the cutoff of 4\.5/);
+  assert.doesNotMatch(text, /10 reviews.*Small sample/);
+});
 const button = (scope, name) =>
   scope.getByRole("button", { name, exact: true });
 const passwordBox = (page, name) => page.getByLabel(name, { exact: true });

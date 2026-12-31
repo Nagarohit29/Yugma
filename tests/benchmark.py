@@ -17,17 +17,21 @@ from app.verification import agree
 # These questions must never be drawn from the growing bank.
 QUESTIONS = {
     "How many orders?": "SELECT count(*) FROM orders",
-    "Total revenue": "SELECT sum(price) FROM order_items",
+    "Total revenue": """SELECT sum(price) FROM order_items
+        WHERE order_id IN (SELECT order_id FROM orders WHERE order_status='delivered')""",
     "Top 5 categories": """SELECT product_category_name,count(*) FROM products JOIN order_items USING(product_id)
-                        WHERE product_category_name IS NOT NULL GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 5""",
+                        WHERE product_category_name IS NOT NULL
+                        AND order_id IN (SELECT order_id FROM orders WHERE order_status='delivered')
+                        GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 5""",
     "Revenue by state in 2018": """SELECT customer_state,sum(price) FROM customers JOIN orders USING(customer_id)
-        JOIN order_items USING(order_id) WHERE purchase_year='2018' GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
+        JOIN order_items USING(order_id) WHERE purchase_year='2018' AND order_status='delivered'
+        GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
     "Orders by year": "SELECT purchase_year,count(*) FROM orders GROUP BY 1 ORDER BY 2 DESC,1",
-    "Average rating by state in 2017": """SELECT customer_state,avg(CAST(review_score AS DECIMAL(10,5))) FROM customers JOIN orders USING(customer_id)
+    "Average rating by state in 2017": """SELECT customer_state,avg(CAST(review_score AS DECIMAL(10,5))),count(review_score) FROM customers JOIN orders USING(customer_id)
         JOIN order_reviews USING(order_id) WHERE purchase_year='2017' GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
     "Payments by payment type": """SELECT payment_type,sum(payment_value) FROM order_payments GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
     "Late delivery percentage by state in 2018": """SELECT customer_state,
-       100.0 * sum(order_delivered_customer_date > order_estimated_delivery_date) / count(*)
+       100.0 * sum(DATEDIFF(order_delivered_customer_date, order_estimated_delivery_date) > 0) / count(*),count(*)
        FROM customers JOIN orders USING(customer_id)
        WHERE purchase_year='2018' AND order_delivered_customer_date IS NOT NULL AND order_estimated_delivery_date IS NOT NULL
        GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10""",
@@ -49,10 +53,16 @@ def reference(variant):
         db.execute("START TRANSACTION READ ONLY")
         for question, statement in QUESTIONS.items():
             rows = db.execute(statement.replace("purchase_year", date)).fetchall()
-            expected[question] = [
-                {"label": r[0], "value": float(r[1])} if len(r) == 2 else {"value": float(r[0])}
-                for r in rows
-            ]
+            expected[question] = []
+            for row in rows:
+                item = (
+                    {"value": float(row[0])}
+                    if len(row) == 1
+                    else {"label": row[0], "value": float(row[1])}
+                )
+                if len(row) == 3:
+                    item["sample_size"] = row[2]
+                expected[question].append(item)
     return expected
 
 

@@ -3,7 +3,7 @@
 import re
 from calendar import month_abbr, month_name
 
-from app.analytics import FIRST_SALE, LAST_SALE, Plan, plans
+from app.analytics import DELIVERED_METRICS, FIRST_SALE, LAST_SALE, PERIOD_METRICS, Plan, plans
 
 ALIASES = {
     "orders": [
@@ -16,21 +16,44 @@ ALIASES = {
     ],
     "customers": ["unique customers", "customers", "how many customers", "total customers"],
     "revenue": ["revenue", "sales", "total sales", "total revenue", "gross revenue", "revenue in brl"],
-    "freight": ["freight", "shipping fees", "shipping fees in brl"],
+    "item_value": [
+        "recorded item value",
+        "recorded item value in brl",
+        "item value",
+        "item value in brl",
+    ],
+    "freight": [
+        "freight",
+        "shipping fees",
+        "shipping fees in brl",
+        "recorded shipping charges",
+        "recorded shipping fees",
+        "shipping charges",
+    ],
+    "delivered_freight": [
+        "delivered shipping fees",
+        "delivered shipping fees in brl",
+        "delivered freight",
+        "delivered shipping charges",
+        "shipping charges on delivered orders",
+        "shipping fees on delivered orders",
+    ],
     "units": ["units sold", "units", "items sold"],
+    "units_ordered": ["units ordered", "items ordered"],
     "price": ["average price", "average item price", "average item price in brl"],
+    "selling_price": ["average selling price", "average selling price in brl"],
     "rating": ["average review score", "average rating", "rating"],
+    "reviews": ["review count", "review counts", "reviews", "number of reviews"],
     "late": ["late deliveries", "late delivery percentage", "late delivery %"],
     "payments": ["payments", "payments in brl", "total payments"],
 }
 LOOKUP = {alias: measure for measure, aliases in ALIASES.items() for alias in aliases}
 
 
-def plan_suffix(plan):
+def plan_suffix(plan, status):
     group = f" by {plan.group}" if plan.group else ""
     period = f" in {plan.period}" if plan.period else ""
-    status = f" for {plan.status} orders" if plan.status else ""
-    return group + period + status
+    return group + period + (f" for {status} orders" if status else "")
 
 
 STARTERS = [
@@ -42,6 +65,24 @@ STARTERS = [
     "Revenue in 2018 vs 2017",
 ]
 BY_NAME = {p.question.lower(): p for p in plans()}
+for plan in plans():
+    name = plan.question.lower()
+    if " in brl" not in name:
+        continue
+    names = [name]
+    if plan.measure == "item_value" and (plan.status or plan.group == "status"):
+        names.append(name.replace("recorded item value", "revenue"))
+    if plan.measure in ("selling_price", "revenue", "delivered_freight"):
+        previous = name.replace("selling price", "item price").replace("delivered shipping", "shipping")
+        names.append(previous + " for delivered orders")
+        if plan.measure == "revenue":
+            names.append(previous.replace("revenue", "recorded item value") + " for delivered orders")
+    for alias in names:
+        BY_NAME[alias] = plan
+        BY_NAME[alias.replace(" in brl", "")] = plan
+BY_NAME.update(
+    {name.replace("city and state", "city"): p for name, p in BY_NAME.items() if p.group == "city"}
+)
 SUPPORTED = frozenset(plans())
 MONTHS = {name.lower(): i for names in (month_abbr, month_name) for i, name in enumerate(names) if i}
 PRODUCTS = r"(?:top (?:5 )?|highest[- ]selling |best[- ]selling )products?"
@@ -75,8 +116,7 @@ def normalize_period(text):
         return text
     metric, token, year = match.groups()
     if not (
-        re.fullmatch(PRODUCTS, metric)
-        or LOOKUP.get(metric.removesuffix(" by state")) in {"orders", "revenue", "units", "late"}
+        re.fullmatch(PRODUCTS, metric) or LOOKUP.get(metric.removesuffix(" by state")) in PERIOD_METRICS
     ):
         return text
     if token in MONTHS:
@@ -111,12 +151,29 @@ def ranked_plan(text):
     return None
 
 
+def scoped_measure(measure, group, status):
+    if status == "delivered":
+        return DELIVERED_METRICS.get(measure, measure)
+    if measure == "revenue" and (group == "status" or status):
+        return "item_value"
+    alternatives = {
+        "units": "units ordered",
+        "selling_price": "average item price",
+        "delivered_freight": "shipping fees",
+    }
+    if status and measure in alternatives:
+        raise Clarify(f"Only delivered orders qualify. Use {alternatives[measure]} for other statuses.")
+    return measure
+
+
 def local_plan(text):
     text = text.lower().strip(" .?!")
     if text in BY_NAME:
         return BY_NAME[text]
     text = re.sub(r"^(show me |what (was|is|were) (our |the )?)", "", text)
     text = re.sub(r" (did we have|were there|are there)$", "", text)
+    text = text.replace(" by star rating", " by score")
+    text = text.replace(" by city and state", " by city")
     text = normalize_period(text)
     ranked = ranked_plan(text)
     if ranked in SUPPORTED:
@@ -129,15 +186,16 @@ def local_plan(text):
         group = "category" if dim == "categories" else dim.rstrip("s")
         return Plan("revenue" if group == "state" else "units", group, year or "", top=int(n or 5))
     for alias, measure in LOOKUP.items():
-        if not text.startswith(alias):
+        if text != alias and not text.startswith((alias + " by ", alias + " in ", alias + " for ")):
             continue
         suffix = text[len(alias) :]
         dimension, _, status_filter = suffix.partition(" for ")
         status = status_filter.removesuffix(" orders")
         group_text, _, year = dimension.partition(" in ")
         group = group_text.removeprefix(" by ")
-        plan = Plan(measure, group, year, status)
-        if plan in SUPPORTED and suffix == plan_suffix(plan):
+        measure = scoped_measure(measure, group, status)
+        plan = Plan(measure, group, year, status, top=5 if measure == "reviews" else 10)
+        if plan in SUPPORTED and suffix == plan_suffix(plan, status):
             return plan
     raise Clarify(
         "Try a supported measure such as revenue, orders, units sold or average rating, optionally by state, month or year."
@@ -158,7 +216,10 @@ def split_query(text):
     if match:
         metric, a, b = match.groups()
         return [f"{metric} in {a}", f"{metric} in {b}"], "difference"
-    parts = [p.strip() for p in re.split(r" and |;", " ".join(text.split()), flags=re.IGNORECASE)]
+    # Keep the two fields of a location together within a multi-part question.
+    parts = [
+        p.strip() for p in re.split(r" and (?!state\b)|;", " ".join(text.split()), flags=re.IGNORECASE)
+    ]
     if len(parts) > 3 or not all(parts) or len(set(parts)) != len(parts):
         raise Clarify("Ask up to three separate questions at a time.")
     return parts, "list"

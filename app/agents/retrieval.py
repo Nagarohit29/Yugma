@@ -7,6 +7,7 @@ from functools import lru_cache
 import numpy as np
 
 from app.agents.bank import NEGATIVES, candidates
+from app.analytics import DELIVERED_ONLY, MEASURES
 from app.catalog import GLOSSARY
 
 
@@ -16,6 +17,28 @@ def terms(text):
 
 def normalize(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def reusable_example(example):
+    """Keep historical answers intact without teaching superseded examples."""
+    plan = example.get("plan", {})
+    group, measure = plan.get("group"), plan.get("measure")
+    if measure in DELIVERED_ONLY and plan.get("status") != "delivered":
+        return False
+    if group == "status" and plan.get("status"):
+        return False
+    if group == "year" and plan.get("period"):
+        return False
+    if group == "city" and "customer_state" not in example.get("sql", ""):
+        return False
+    if (
+        group
+        and measure in MEASURES
+        and MEASURES[measure][2] == "mean"
+        and "sample_size" not in example.get("sql", "")
+    ):
+        return False
+    return example["polarity"] == "positive" and not (group == "score" and measure == "rating")
 
 
 class Index:
@@ -69,7 +92,7 @@ class Index:
             keys.extend(edge)
         examples = list(zip(self.bank, scores[self.n : self.n + len(self.bank)], strict=True))
         for ex in auto:
-            if ex["polarity"] == "positive":
+            if reusable_example(ex):
                 examples.append(
                     (ex, float(normalize(self.vector(set(terms(ex["question"])))) @ q) * 0.85)
                 )

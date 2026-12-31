@@ -1,16 +1,21 @@
 import { useState } from "react";
-import { ChartColumn, Table2 } from "lucide-react";
+import { ChartColumn, Table2, TriangleAlert } from "lucide-react";
 import type { Part, Row } from "../client";
 
 const labels: Record<string, string> = {
-  price: "Average price",
+  price: "Average item price",
+  selling_price: "Average selling price",
   revenue: "Revenue",
+  item_value: "Recorded item value",
+  delivered_freight: "Shipping fees",
   freight: "Shipping fees",
   units: "Units sold",
+  units_ordered: "Units ordered",
   orders: "Orders",
   payments: "Payments",
   bestsellers: "Units sold",
   rating: "Average rating",
+  reviews: "Reviews",
   late: "Late deliveries",
   one_star: "Orders with a one-star review",
   customers: "Unique customers",
@@ -18,7 +23,15 @@ const labels: Record<string, string> = {
 
 export function value(v: number | null, measure: string) {
   if (v === null) return "No data";
-  const money = ["price", "revenue", "freight", "payments"].includes(measure);
+  const money = [
+    "price",
+    "selling_price",
+    "revenue",
+    "item_value",
+    "delivered_freight",
+    "freight",
+    "payments",
+  ].includes(measure);
   return (
     (money ? "R$ " : "") +
     v.toLocaleString("en-US", {
@@ -62,9 +75,75 @@ function short(label = "") {
     : label.replaceAll("_", " ");
 }
 
+const sampleWarningThreshold = 10;
+
+function sampleCount(n: number, measure: string) {
+  const unit =
+    measure === "late"
+      ? "eligible order"
+      : measure === "rating"
+        ? "review"
+        : "priced item";
+  return n.toLocaleString("en-US") + " " + unit + (n === 1 ? "" : "s");
+}
+
+function sampleText(row: Row, measure: string) {
+  const n = row.sample_size;
+  if (n === undefined) return "";
+  const count = sampleCount(n, measure);
+  return n < sampleWarningThreshold ? count + " · Small sample" : count;
+}
+
+function Sample({ row, measure }: Readonly<{ row: Row; measure: string }>) {
+  if (row.sample_size === undefined) return null;
+  const small = row.sample_size < sampleWarningThreshold;
+  return (
+    <small className={small ? "sample small-sample" : "sample"}>
+      {small && <TriangleAlert size={13} aria-hidden="true" />}
+      {sampleText(row, measure)}
+    </small>
+  );
+}
+
+function sharedFirst(rows: Row[]) {
+  if (!rows.length || rows[0].value == null) return false;
+  return rows.length === 1
+    ? Boolean(rows[0].ties_omitted)
+    : rows[0].value === rows[1].value;
+}
+
+function tieNotice(rows: Row[], part: Part) {
+  const last = rows.at(-1);
+  const n = last?.ties_omitted;
+  if (!last || !n) return "";
+  const unit =
+    part.group === "city and state"
+      ? "location"
+      : part.group === "state"
+        ? "state"
+        : "group";
+  const count =
+    n.toLocaleString("en-US") + " more " + unit + (n === 1 ? "" : "s");
+  const cutoff = value(last.value, part.measure);
+  const where =
+    last.value === rows[0].value
+      ? " tied for first at "
+      : " tied at the cutoff of ";
+  return count + where + cutoff + ". Tied results are ordered alphabetically.";
+}
+
 export function summary(part: Part) {
   const row = part.sql[0];
   if (!row?.label) return heading(part);
+  if (part.measure === "reviews") {
+    const total = part.sql.reduce((sum, item) => sum + (item.value ?? 0), 0);
+    return (
+      <>
+        {heading(part)} · <strong>{value(total, part.measure)}</strong> scored
+        reviews
+      </>
+    );
+  }
   const amount = value(row.value, part.measure);
   const name = short(row.label);
   const period = periodText(part.period);
@@ -82,9 +161,7 @@ export function summary(part: Part) {
         </strong>
         {period}
         {revenue}.{" "}
-        {part.sql[1]?.value === row.value
-          ? "Multiple products tied for first."
-          : ""}
+        {sharedFirst(part.sql) ? "Multiple products tied for first." : ""}
       </>
     );
   }
@@ -99,19 +176,24 @@ export function summary(part: Part) {
   }
   return (
     <>
-      {heading(part)} · <strong title={row.label}>{name}</strong> ranked first
-      with <strong>{amount}</strong>.
+      {heading(part)} · <strong title={row.label}>{name}</strong>{" "}
+      {sharedFirst(part.sql) ? "shares first place" : "ranked first"} with{" "}
+      <strong>{amount}</strong>
+      {row.sample_size !== undefined &&
+        " based on " + sampleCount(row.sample_size, part.measure)}
+      .
     </>
   );
 }
 
 export function resultText(part: Part) {
   function lines(rows: Row[]) {
-    return rows
+    const text = rows
       .map((r) =>
         [
           r.label,
           value(r.value, part.measure),
+          sampleText(r, part.measure),
           r.revenue === undefined
             ? ""
             : value(r.revenue, "revenue") + " revenue",
@@ -120,6 +202,7 @@ export function resultText(part: Part) {
           .join(" · "),
       )
       .join("\n");
+    return [text, tieNotice(rows, part)].filter(Boolean).join("\n");
   }
   const table = part.matched
     ? lines(part.sql)
@@ -131,12 +214,14 @@ type ResultsProps = Readonly<{ rows: Row[]; part: Part }>;
 
 function DataTable({ rows, part }: ResultsProps) {
   const sales = part.measure === "bestsellers";
+  const samples = rows.some((r) => r.sample_size !== undefined);
   return (
     <table>
       <thead>
         <tr>
           <th>{part.group}</th>
           <th>{labels[part.measure]}</th>
+          {samples && <th>Sample size</th>}
           {sales && <th>Revenue</th>}
         </tr>
       </thead>
@@ -145,6 +230,11 @@ function DataTable({ rows, part }: ResultsProps) {
           <tr key={r.label}>
             <td>{r.label}</td>
             <td>{value(r.value, part.measure)}</td>
+            {samples && (
+              <td>
+                <Sample row={r} measure={part.measure} />
+              </td>
+            )}
             {sales && <td>{value(r.revenue ?? null, "revenue")}</td>}
           </tr>
         ))}
@@ -183,12 +273,14 @@ function Bars({ rows, part }: ResultsProps) {
         />
       </div>
       <b>{value(r.value, part.measure)}</b>
+      <Sample row={r} measure={part.measure} />
     </div>
   ));
 }
 
 export default function Results({ rows, part }: ResultsProps) {
   const [table, setTable] = useState(false);
+  const ties = tieNotice(rows, part);
   if (!rows.length) return <span>No rows</span>;
   if (rows[0].label === undefined)
     return (
@@ -196,7 +288,9 @@ export default function Results({ rows, part }: ResultsProps) {
     );
   const Chart =
     rows.length <= 5 &&
-    ["one_star", "units", "bestsellers"].includes(part.measure)
+    ["one_star", "units", "units_ordered", "bestsellers", "reviews"].includes(
+      part.measure,
+    )
       ? Columns
       : Bars;
   return (
@@ -219,6 +313,16 @@ export default function Results({ rows, part }: ResultsProps) {
         <DataTable part={part} rows={rows} />
       ) : (
         <Chart rows={rows} part={part} />
+      )}
+      {ties && <div className="sample-note tie-note">{ties}</div>}
+      {rows.some(
+        (r) =>
+          r.sample_size !== undefined && r.sample_size < sampleWarningThreshold,
+      ) && (
+        <div className="sample-note">
+          Small samples have fewer than {sampleWarningThreshold} observations.
+          Interpret these rankings with caution.
+        </div>
       )}
     </figure>
   );

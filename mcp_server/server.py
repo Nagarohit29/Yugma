@@ -71,20 +71,34 @@ def capped(rows, limit):
     return rows
 
 
-@mcp.tool()
-def run_sql_query(query: str, user_id: UUID) -> dict[str, object]:
-    """Execute an approved SQL expression against the current snapshot."""
-    plan = resolve(query, "sql")
+def snapshot_sql(plan):
+    """Adapt the compiled expression to the physical MySQL snapshot."""
     date = "orders.order_purchase_timestamp"
     if DATASET == "corrupt":
         date = """(CASE WHEN purchased_at LIKE '__/__/____%' THEN
             CONCAT(SUBSTR(purchased_at,7,4),'-',SUBSTR(purchased_at,4,2),'-',LEFT(purchased_at,2),SUBSTR(purchased_at,11))
             ELSE purchased_at END)"""
-    statement = plan.sql().replace("orders.date", date)
+    statement = plan.sql(include_ties=True).replace("orders.date", date)
+    if plan.group == "city":
+        tables, joins = plan.sources()
+        # Avoid repeated random index reads across the three large snapshot tables.
+        if len(joins) >= 2:
+            hints = " ".join(f"NO_JOIN_INDEX({name})" for name in tables)
+            statement = statement.replace("SELECT ", f"SELECT /*+ {hints} */ ", 1)
+    return statement
+
+
+@mcp.tool()
+def run_sql_query(query: str, user_id: UUID) -> dict[str, object]:
+    """Execute an approved SQL expression against the current snapshot."""
+    statement = snapshot_sql(resolve(query, "sql"))
     with connection(user_id) as db, db.cursor(DictCursor) as cur:
         cur.execute(f"SELECT * FROM ({statement}) AS result LIMIT {MAX_ROWS + 1}")
         rows = capped(cur.fetchall(), MAX_ROWS)
+    if rows and rows[-1].get("last_peer", 0) > len(rows):
+        rows[-1]["ties_omitted"] = rows[-1]["last_peer"] - len(rows)
     for row in rows:
+        row.pop("last_peer", None)
         for key in ("value", "revenue"):
             if row.get(key) is not None:
                 row[key] = float(row[key])
@@ -124,7 +138,10 @@ def run_python_query(code: str, user_id: UUID) -> dict[str, object]:
             check=True,
             env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUTF8": "1"},
         )
-        return {"rows": capped(json.loads(proc.stdout), MAX_ROWS)}
+        return {
+            "rows": capped(json.loads(proc.stdout), MAX_ROWS),
+            "executed": plan.python(include_ties=True),
+        }
 
 
 service = mcp.streamable_http_app()

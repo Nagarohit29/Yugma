@@ -55,7 +55,7 @@ async def select_plan(frontier, path, part, context, retry):
         candidate = Plan(**obj)
         if candidate in plans() and type(candidate.top) is int:
             return candidate
-    except TypeError:
+    except (TypeError, ValueError):
         pass
     raise Clarify("That aggregate is outside the supported data operations.")
 
@@ -90,7 +90,7 @@ def verify(state, tolerance):
             {
                 "question": left["part"],
                 "measure": left["plan"].measure,
-                "group": left["plan"].group,
+                "group": left["plan"].group_title,
                 "period": left["plan"].period,
                 "order_status": left["plan"].status,
                 "sql": rows,

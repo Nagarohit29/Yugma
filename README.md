@@ -24,7 +24,7 @@ For a one-time import from the original Yugma PostgreSQL container, initialize M
 
 1. Select **Top 5 products in 2018**. Switch between Chart and Data to see full anonymized product IDs, units and item revenue. Try **What about 2017?** in the same conversation.
 2. Ask **Top product yesterday?** and pick a historical sales date. The picker starts on November 24, 2017 as an example. Sales span September 4, 2016 through September 3, 2018, with gaps.
-3. Try **Revenue by state, Q3** or **Late delivery %, Nov** and choose a year. Periods filter by purchase date. **Most 1-star categories** counts distinct orders with a one-star review in each category. An order may belong to multiple categories.
+3. Try **Revenue by state, Q3** or **Late delivery %, Nov** and choose a year. Periods filter by purchase date. Late delivery percentage counts orders delivered after the estimated calendar day among orders with both dates. Delivery at any time on the estimated day is on time. **Most 1-star categories** counts distinct orders with a one-star review in each category. An order may belong to multiple categories.
 4. Inspect SQL and Pandas, copy the answer or flag it. Open Dashboard and select a question to restore the conversation. The selected answer and up to 99 other recent turns are available on refresh. Follow-ups use the most recent verified question in that thread in the current login session.
 5. In Settings, edit your profile, choose a theme, change your password or hide generated code by default. The file button in chat loads a question from a small local text file.
 
@@ -34,9 +34,27 @@ In **Recents**, use the three-dot menu to pin, rename or delete a conversation. 
 
 Next.js serves the public pages and authenticated workspace. A same-origin proxy forwards API requests to FastAPI. Session cookies, Argon2 password hashes, database-backed token buckets, and account-scoped queries with composite foreign keys protect private history. The public Olist snapshot is shared. Analytics run in a separate MCP service with a SELECT-only role. The worker supports a finite Pandas vocabulary and runs in a resource-limited Linux subprocess with a syscall allowlist. Oversized results are rejected before comparison.
 
-In local mode, a deterministic parser supplies a common interpretation to the SQL and Pandas compilers. The optional frontier adapter requests separate plans. LangGraph checks the ordered results and each part of a comparison. Unresolved results expose both paths. Agreement cannot detect a shared misunderstanding or bad source data. The historical dataset covers 2016–2018. Revenue means the gross sum of item prices, excluding freight, across statuses unless filtered.
+In local mode, a deterministic parser supplies a common interpretation to the SQL and Pandas compilers. The optional frontier adapter requests separate plans. LangGraph checks the ordered results and each part of a comparison. Unresolved results expose both paths. Agreement cannot detect a shared misunderstanding or bad source data. The historical dataset covers 2016–2018.
 
-The English catalog supports counts, revenue, shipping, payments, ratings, price and late deliveries. Try the suggested questions. The local parser does not provide general language understanding. Training, multilingual quality claims and model hosting are outside this implementation. Candidate examples are generated and require human review.
+**Revenue** sums delivered item prices. **Recorded item value** sums item prices across all statuses unless filtered. Both exclude shipping. Requests such as “Revenue for canceled orders” and “Revenue by status” show recorded item value for the requested scope.
+
+**Shipping fees** sums recorded shipping charges on item lines across all statuses unless filtered. **Delivered shipping fees** uses delivered orders only. Each sum skips missing amounts. Refunds and actual carrier costs cannot be inferred from these totals.
+
+**Units sold** counts one item per delivered order line. **Units ordered** counts item lines across all statuses unless you specify one. Try “Units ordered for canceled orders” to check a specific status. Product and category sales rankings use delivered items. The revenue shown alongside best-selling products covers those same items.
+
+**Average item price** includes all order statuses unless you request a specific status. **Average selling price** includes only delivered items. Both give each priced item line equal weight, skip missing prices and exclude freight. Try “Average item price and average selling price” to compare the two in BRL.
+
+**Review count by score** counts each scored review once and shows all five star ratings in order. A missing rating has a count of zero. Try “Review count by score for canceled orders” to see the distribution for a single order status.
+
+**City rankings** use the customer's city and state together. “Units sold by city” and “Units sold by city and state” both show locations such as `santo andre (SP)`. Rows missing either field are excluded. Equal values are ordered by city, then state.
+
+**Small samples.** Rankings of late delivery rates, average review scores and average prices show how many eligible orders, scored reviews or priced items contributed to each value. Results with fewer than ten observations carry a “Small sample” warning. The warning leaves eligibility and ranking unchanged. Try “Late delivery percentage by month (top 10)” to see how a single order can produce a 100% late rate.
+
+**Tied rankings.** Yugma keeps the requested number of results, sorts equal values by label and discloses how many groups with the same value fell outside the limit. A tied leader shares first place. Charts, tables and copied answers carry the same disclosure. Try “Average review score by city and state (top 1)” to see a shared first place.
+
+The English catalog supports counts, revenue, shipping, payments, ratings, price and late deliveries. Try the suggested questions. The local parser does not provide general language understanding. Training, multilingual quality claims and model hosting are outside this implementation.
+
+The owner reviewed and approved 169 generated English examples across four difficulty tiers. Eight evaluation plans stay separate. The snapshot test in `tests/test_core.py` checks the ordered examples against the approved version without publishing the review notes. If it fails, compare the changed questions, plans and both implementations against the approved version. Update the digest only after review.
 
 ## Configuration
 

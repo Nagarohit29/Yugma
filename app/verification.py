@@ -22,6 +22,11 @@ def agree(left, right, tolerance=0.005):
         for a, b in zip(left, right, strict=True):
             if a.keys() != b.keys() or a.get("label") != b.get("label"):
                 return False
+            for count in ("sample_size", "ties_omitted"):
+                if count in a:
+                    sizes = (a[count], b[count])
+                    if any(type(n) is not int or n < 1 for n in sizes) or sizes[0] != sizes[1]:
+                        return False
             fields = ["value", "revenue"] if "revenue" in a else ["value"]
             for key in fields:
                 if abs(number(a[key]) - number(b[key])) > Decimal(str(tolerance)):

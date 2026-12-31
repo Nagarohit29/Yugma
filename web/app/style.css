@@ -787,6 +787,36 @@ figure td:first-child {
 .columns .peak {
   background: var(--blue);
 }
+.sample {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sub);
+  font-size: inherit;
+  line-height: 1.45;
+}
+.bar .sample {
+  grid-column: 1 / -1;
+}
+.bar:has(.sample) {
+  row-gap: 2px;
+}
+.sample svg {
+  flex-shrink: 0;
+}
+.small-sample {
+  color: #96510a;
+  font-weight: 600;
+}
+.dark .small-sample {
+  color: #ffbf71;
+}
+.sample-note {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+  color: var(--sub);
+  line-height: 1.5;
+}
 .code > div {
   display: flex;
   border-bottom: 1px solid var(--line);
